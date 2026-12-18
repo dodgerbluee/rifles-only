@@ -39,7 +39,7 @@ export function parseSkin(raw: unknown): PawnSkin | undefined {
 
 export const pawnStyle: { current: PawnStyle } = { current: "limbs" };
 /** Which limbs figure to build. `current` is the pre-bake-off pawn. */
-export const meshStyle: { current: MeshId } = { current: "current" };
+export const meshStyle: { current: MeshId } = { current: "rifleman" };
 
 export type PawnParts = {
   body: THREE.Mesh;
@@ -103,7 +103,14 @@ export function skinFor(id?: number): PawnSkin {
 }
 
 export function setPawnCloth(cloth: THREE.Mesh[], color: number) {
-  for (const m of cloth) (m.material as THREE.MeshStandardMaterial).color.set(color);
+  for (const m of cloth) {
+    const material = m.material as THREE.MeshStandardMaterial;
+    if (m.userData.fieldUniform) {
+      // The team colours are part of the painted uniform. Only tint damage and death.
+      material.color.set(color === EMBER || color === STONE ? 0xffffff : color);
+      material.emissive.set(color === 0xdeece0 ? 0x827460 : 0);
+    } else material.color.set(color);
+  }
 }
 
 export function buildPawn(root: THREE.Group, team: Team, botId?: number, kit?: PawnSkin | Appearance | string): PawnParts {
@@ -111,7 +118,7 @@ export function buildPawn(root: THREE.Group, team: Team, botId?: number, kit?: P
     const build = MESH_BUILDERS[meshStyle.current];
     if (build) {
       const parts = build(root, team, botId, kit);
-      illustrate(root);
+      if (meshStyle.current !== "rifleman") illustrate(root);
       return parts;
     }
   }
@@ -184,12 +191,38 @@ export function setPawnHeldVisible(root: THREE.Object3D, on: boolean) {
 }
 
 export function poseStance(root: THREE.Group, stance: Stance) {
+  const previous = root.userData.stance;
   root.userData.stance = stance;
   const body = root.userData.body instanceof THREE.Mesh ? root.userData.body : undefined;
   const rest = typeof root.userData.bodyRestY === "number" ? root.userData.bodyRestY : BODY_REST_Y;
   const rig = root.userData.walk as WalkRig | null | undefined;
   root.rotation.order = "YXZ";
   const yaw = root.rotation.y;
+  if (root.userData.rifle?.userData.shouldered && rig && body) {
+    // The rifleman carries its entire upper body on the torso joint.
+    const flat = stance === "prone" || stance === "down";
+    const crouch = stance === "crouch";
+    root.rotation.set(flat ? -Math.PI / 2 : 0, yaw, 0);
+    body.position.z = flat ? .297 : 0;
+    const shoulders = root.userData.rifle.parent as THREE.Group;
+    shoulders.rotation.x = flat ? 1.85 : 0;
+    shoulders.position.z = flat ? .025 : -.05;
+    if (crouch || previous !== stance) body.position.y = rest - (crouch ? .34 : 0);
+    const skull = root.userData.head as THREE.Mesh;
+    skull.rotation.x = stance === "prone" ? 1.35 : 0;
+    skull.position.z = flat ? .058 : -.055;
+    for (const joint of [rig.lKnee, rig.rKnee]) {
+      const foot = joint.userData.foot as THREE.Mesh | undefined;
+      if (foot) foot.rotation.x = crouch ? .72 : 0;
+    }
+    rig.lHip.position.set(.092, .893 - (crouch ? .34 : 0), flat ? .18 : -.033);
+    rig.rHip.position.set(-.092, rig.lHip.position.y, flat ? .18 : .033);
+    if (flat || crouch || previous !== stance) {
+      rig.lHip.rotation.x = rig.rHip.rotation.x = crouch ? 1.16 : 0;
+      rig.lKnee.rotation.x = rig.rKnee.rotation.x = crouch ? -1.88 : 0;
+    }
+    return;
+  }
   if (stance === "down") {
     root.rotation.set(1.25, yaw, 0);
     return;

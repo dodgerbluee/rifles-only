@@ -50,8 +50,8 @@ function ensure() {
 
 function frameCam(slot: LookSlot) {
   const base = lookDetailCam(slot);
-  const dist = base.dist * 0.92;
-  const theta = 1.02;
+  const dist = base.dist * (meshStyle.current === "rifleman" && base.aimY > 1.5 ? .52 : .92);
+  const theta = meshStyle.current === "rifleman" ? 1.44 : 1.02;
   const phi = Math.PI * 0.92;
   cam!.fov = base.fov;
   cam!.near = 0.08;

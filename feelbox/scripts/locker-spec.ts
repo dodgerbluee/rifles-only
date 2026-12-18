@@ -126,11 +126,11 @@ check("bot looks are stable", packLook(a) === packLook(b));
 check("bot looks differ by id", packLook(lookFor(0)) !== packLook(lookFor(1)));
 check("bot looks obey hair/hat", a.hat === "none" || a.hair === HAIR_UNDER_HAT);
 
-check("two figure styles", MESH_STYLES.length === 2);
-check("figure ids unique", new Set(MESH_STYLES.map((s) => s.id)).size === 2);
+check("three figure styles", MESH_STYLES.length === 3);
+check("figure ids unique", new Set(MESH_STYLES.map((s) => s.id)).size === 3);
 check(
-  "operator default with current kept",
-  MESH_STYLES.map((s) => s.id).join() === "cs2,current",
+  "rifleman default with previous styles available",
+  MESH_STYLES.map((s) => s.id).join() === "rifleman,cs2,current",
 );
 const prevMesh = meshStyle.current;
 for (const style of MESH_STYLES) {

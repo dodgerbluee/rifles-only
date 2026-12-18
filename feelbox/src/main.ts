@@ -1814,6 +1814,9 @@ function dressLockerPawn() {
 
 function lockerCamTarget() {
   const base = lookDetailCam(locker.slot);
+  if (meshStyle.current === "rifleman" && lookView(locker.slot) === "portrait") {
+    return { dist: .92 * locker.zoom, aimY: 1.565, fov: 34 };
+  }
   return {
     dist: base.dist * locker.zoom,
     aimY: base.aimY,
