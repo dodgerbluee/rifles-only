@@ -1,3 +1,4 @@
+import { illustrate } from "./illustration";
 import * as THREE from "three";
 import { makeMelee } from "./knife-variants";
 import type { MeleeId } from "./look";
@@ -210,8 +211,8 @@ function makeBolt(root: THREE.Group, home: THREE.Vector3, knob: THREE.Vector3) {
 
 function buildKar98(scoped: boolean): RifleView {
   const root = new THREE.Group();
-  const steel = new THREE.MeshStandardMaterial({ color: 0x1c1e1a, roughness: 0.3, metalness: 0.7 });
-  const wood = new THREE.MeshStandardMaterial({ color: 0x6b4226, roughness: 0.84, metalness: 0.02 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x354260, roughness: 0.3, metalness: 0.7 });
+  const wood = new THREE.MeshStandardMaterial({ color: 0x995334, roughness: 0.84, metalness: 0.02 });
 
   const axisY = 0.034;
   const recR = 0.013;
@@ -255,6 +256,7 @@ function buildKar98(scoped: boolean): RifleView {
   const id: RifleId = scoped ? "karscope" : "kar";
   const { rounds, clip } = makeAmmoKit(root, axisY, id, steel);
   root.position.copy(hipPos);
+  illustrate(root);
   return { id, root, flash, hipPos, adsPos, bolt, rounds, clip };
 }
 
@@ -271,7 +273,7 @@ export function makeKar98Scoped(): RifleView {
 /** Mosin-Nagant 91/30: barrel meets receiver, small peep you look through. */
 export function makeMosin(): RifleView {
   const root = new THREE.Group();
-  const steel = new THREE.MeshStandardMaterial({ color: 0x22241e, roughness: 0.36, metalness: 0.62 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x303a54, roughness: 0.36, metalness: 0.62 });
   const wood = new THREE.MeshStandardMaterial({ color: 0x3d2816, roughness: 0.88, metalness: 0.02 });
 
   const axisY = 0.034;
@@ -304,6 +306,7 @@ export function makeMosin(): RifleView {
   const hipPos = new THREE.Vector3(0.17, -0.16, -0.2);
   const adsPos = new THREE.Vector3(0, -ringY, -0.16);
   root.position.copy(hipPos);
+  illustrate(root);
   return { id: "mosin", root, flash, hipPos, adsPos, bolt, rounds, clip };
 }
 
@@ -368,7 +371,9 @@ function knifeBlade(mat: THREE.Material) {
 }
 
 export function makeKnife(kind: MeleeId | number = "clip"): THREE.Group {
-  return makeMelee(kind);
+  const knife = makeMelee(kind);
+  illustrate(knife);
+  return knife;
 }
 
 /** First-person right arm: olive sleeve, forearm, skin hand. Parented to the camera. */
@@ -391,6 +396,7 @@ export function makeRightArm(): RightArm {
   hand.add(thumb);
   root.add(sleeve, forearm, hand);
   root.visible = false;
+  illustrate(root);
   return { root, sleeve, forearm, hand };
 }
 

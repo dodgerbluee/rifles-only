@@ -1,3 +1,4 @@
+import { paintedSky } from "./illustration";
 import * as THREE from "three";
 import { makeTextures, surf, type TexPack } from "./textures";
 
@@ -445,7 +446,10 @@ function addSky(scene: THREE.Scene) {
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     fog: false,
-    uniforms: {},
+    uniforms: {
+      uH: { value: new THREE.Color(0xffdbb4) },
+      uZ: { value: new THREE.Color(0x427ac3) },
+    },
     vertexShader: `
       varying vec3 vP;
       void main() {
@@ -453,16 +457,7 @@ function addSky(scene: THREE.Scene) {
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
-    fragmentShader: `
-      varying vec3 vP;
-      void main() {
-        float h = normalize(vP).y;
-        vec3 horizon = vec3(0.72, 0.74, 0.76);
-        vec3 zenith = vec3(0.52, 0.58, 0.64);
-        vec3 col = mix(horizon, zenith, smoothstep(-0.08, 0.62, h));
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
+    fragmentShader: paintedSky,
   });
   scene.add(new THREE.Mesh(g, mat));
 }

@@ -1,4 +1,7 @@
+import { addPortrait } from "./portrait";
+import { illustrate } from "./illustration";
 import * as THREE from "three";
+import { Detail } from "./detail";
 import type { Team } from "./match";
 import {
   packLook,
@@ -50,10 +53,10 @@ export type WalkRig = {
   rKnee: THREE.Group;
 };
 
-const EMBER = 0xc44a22;
-const STONE = 0x2f6cad;
+const EMBER = 0xe44930;
+const STONE = 0x3066c7;
 const BOOT = 0x1c1814;
-const STEEL = 0x1c1e18;
+const STEEL = 0x303950;
 const FACE_HEX: Record<Appearance["face"], number> = {
   pale: 0xe0c4a8,
   tan: 0xc4a07a,
@@ -62,11 +65,11 @@ const FACE_HEX: Record<Appearance["face"], number> = {
   square: 0xb89268,
 };
 const HAIR_HEX: Record<HairId, number> = {
-  buzz: 0x1a1410,
-  crew: 0x2a2018,
-  mop: 0x8a6a38,
-  fade: 0x1c1814,
-  bun: 0x5a2818,
+  buzz: 0x29273c,
+  crew: 0x42304a,
+  mop: 0xcc8541,
+  fade: 0x272e48,
+  bun: 0x853b3d,
 };
 const BEARD_HEX = 0x2a2018;
 const _up = new THREE.Vector3(0, 1, 0);
@@ -103,12 +106,14 @@ export function buildPawn(root: THREE.Group, team: Team, botId?: number, kit?: P
   const look = resolveLook(kit, botId);
   const parts = pawnStyle.current === "classic" ? classicPawn(team, look) : limbsPawn(team, look);
   stamp(parts, team, botId);
+  if (parts.walk && typeof document !== "undefined") dressPawn(parts, team, look);
   root.add(parts.body, parts.head, parts.rifle);
   if (!parts.helm.parent) root.add(parts.helm);
   if (parts.walk) root.add(parts.walk.lHip, parts.walk.rHip);
   for (const m of parts.hits) {
     if (!m.parent) root.add(m);
   }
+  illustrate(root);
   root.userData.body = parts.body;
   root.userData.bodyRestY = parts.body.position.y;
   root.userData.cloth = parts.cloth;
@@ -260,7 +265,7 @@ function kitFor(team: Team, look: Appearance): Kit {
   const plate = look.shirt === "plate";
   return {
     tunic: mat(teamCloth(team), plate ? 0.42 : 0.82, plate ? 0.45 : 0.04),
-    pants: mat(ember ? 0x5a2410 : 0x1a3a58, look.pants === "armor" ? 0.4 : 0.9, look.pants === "armor" ? 0.45 : 0.04),
+    pants: mat(ember ? 0x643448 : 0x29395e, look.pants === "armor" ? 0.4 : 0.9, look.pants === "armor" ? 0.45 : 0.04),
     flesh: mat(FACE_HEX[look.face], 0.72),
     boot: shoeMat(look.shoes),
     helm: mat(teamHelm(team), look.hat === "helmet" ? 0.5 : 0.72, look.hat === "helmet" ? 0.22 : 0.06),
@@ -295,11 +300,6 @@ function limbsPawn(team: Team, look: Appearance): PawnParts {
   const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.055, 8), look.shirt === "plate" ? k.plate : mat(0x2a2218, 0.9));
   belt.position.y = 0.98;
 
-  const sash = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.46, 0.05), mat(teamTrim(team), 0.45, 0.2));
-  sash.position.set(team === "ember" ? 0.16 : -0.16, 1.22, 0.04);
-  sash.rotation.z = team === "ember" ? -0.28 : 0.28;
-  cloth.push(sash);
-
   const lLeg = makeLeg(-1, k, extras, look);
   const rLeg = makeLeg(1, k, extras, look);
   cloth.push(...lLeg.cloth, ...rLeg.cloth);
@@ -321,7 +321,17 @@ function limbsPawn(team: Team, look: Appearance): PawnParts {
 
   const head = makeHead(look, k);
   head.position.y = 1.62;
+  const facePieces = head.children.length;
   dressHair(head, look.hair, k);
+  // Preserve the original raycast shapes while drawing the illustrated face.
+  if (typeof document !== "undefined") {
+    head.material = new THREE.MeshStandardMaterial({ visible: false });
+    for (const [index, part] of head.children.entries()) {
+      if (!(part instanceof THREE.Mesh) || part.name === "ear") continue;
+      if (look.hair === "bun" && index > facePieces) continue;
+      part.material = head.material;
+    }
+  }
   dressBeard(head, look.beard, k);
   const helm = dressHat(head, look.hat, k, team, cloth);
   dressAccessory(head, look.accessory, k, team, cloth);
@@ -343,6 +353,73 @@ function limbsPawn(team: Team, look: Appearance): PawnParts {
     hits: [...hits, lHand, rHand, belt, ...extras],
     walk: { lHip: lLeg.hip, rHip: rLeg.hip, lKnee: lLeg.knee, rKnee: rLeg.knee },
   };
+}
+
+// Keep cosmetic details out of the stamped combat meshes.
+function dressPawn({ body, head, rifle, walk, cloth }: PawnParts, team: Team, look: Appearance) {
+  const gear = new Detail();
+  const webbing = 0x26263c;
+  const canvas = 0x51536a;
+  const trim = teamTrim(team);
+  // The jacket follows the torso's walk bob. Keep the old torso as the hit mesh.
+  const bulky = look.shirt === "parka" || look.shirt === "plate";
+  const depth = bulky ? 0.19 : 0.17;
+  const profile = [
+    [0, -0.26], [0.21, -0.26], [0.218, -0.22], [0.194, -0.18],
+    [0.212, -0.13], [0.204, -0.09], [0.237, 0.09], [0.235, 0.18],
+    [0.216, 0.224], [0.13, 0.267], [0.135, 0.306], [0.09, 0.31], [0, 0.31],
+  ].map(([x, y]) => new THREE.Vector2(x, y));
+  const jacket = new THREE.Mesh(new THREE.LatheGeometry(profile, 16), body.material);
+  jacket.scale.set(bulky ? 1.09 : 1, 1, depth / 0.237);
+  jacket.castShadow = true;
+  jacket.raycast = () => {};
+  body.material = new THREE.MeshStandardMaterial({ visible: false });
+  body.add(jacket);
+  if (cloth.includes(body)) cloth.push(jacket);
+  gear.box(webbing, 0, 0.086, -depth, 0.014, 0.218, 0.008);
+  gear.box(webbing, 0, -0.21, -depth + 0.02, 0.34, 0.052, 0.052);
+  gear.box(0xad9e89, 0, -0.21, -depth - 0.01, 0.07, 0.042, 0.018);
+  for (const side of [-1, 1]) {
+    gear.box(teamHelm(team), side * 0.072, 0.221, -0.116, 0.055, 0.153, 0.066, -side * 0.69);
+    gear.box(trim, side * 0.077, 0.229, -0.152, 0.012, 0.12, 0.009, -side * 0.69);
+    // Shoulder straps, adjusters and a pair of flapped belt pouches.
+    for (const face of [-1, 1]) {
+      gear.box(webbing, side * 0.119, 0.087, face * (depth - 0.038), 0.049, 0.4, 0.084, -side * 0.13);
+      gear.box(0x95846a, side * 0.125, 0.134, face * (depth + 0.006), 0.058, 0.024, 0.014);
+    }
+    gear.box(canvas, side * 0.082, -0.104, -depth, 0.145, 0.144, 0.076);
+    gear.box(webbing, side * 0.082, -0.066, -depth - 0.039, 0.15, 0.052, 0.018);
+    gear.box(0xb09871, side * 0.082, -0.075, -depth - 0.05, 0.015, 0.015, 0.008);
+  }
+  gear.box(teamHelm(team), 0, 0.018, depth, 0.295, 0.32, 0.09);
+  gear.box(webbing, 0, 0.095, depth + 0.05, 0.307, 0.115, 0.035);
+  for (const side of [-1, 1]) {
+    gear.box(trim, side * 0.046, 0.097, depth + 0.072, 0.108, 0.032, 0.012, -side * 0.42);
+  }
+  gear.box(trim, 0, 0.079, -depth, 0.114, 0.03, 0.026);
+  gear.attach(body);
+
+  if (walk && look.pants !== "shorts") {
+    for (const knee of [walk.lKnee, walk.rKnee]) {
+      const pad = new Detail();
+      const width = look.pants === "slim" ? 0.12 : 0.15;
+      pad.box(webbing, 0, 0, 0, width, 0.105, width);
+      pad.box(canvas, 0, 0, -width / 2, width * 0.85, 0.135, 0.04);
+      pad.box(webbing, 0, 0, -width / 2 - 0.02, width * 0.6, 0.016, 0.008);
+      pad.attach(knee);
+    }
+  }
+
+  addPortrait(head, look, FACE_HEX[look.face], HAIR_HEX[look.hair], team === "stone");
+
+  const gun = new Detail();
+  gun.box(0x80482a, 0, -0.02, -0.064, 0.054, 0.044, 0.395);
+  gun.box(0x383c3e, 0, 0.009, 0.032, 0.058, 0.052, 0.183);
+  gun.box(STEEL, 0, -0.052, -0.031, 0.041, 0.068, 0.073);
+  gun.box(STEEL, 0, 0.008, -0.424, 0.021, 0.021, 0.17);
+  gun.box(STEEL, 0, 0.025, -0.47, 0.016, 0.04, 0.02);
+  gun.box(0x97603b, 0, -0.033, 0.273, 0.053, 0.082, 0.166);
+  gun.attach(rifle);
 }
 
 function hipScale(id: PantsId) {
@@ -421,6 +498,7 @@ function makeHead(look: Appearance, k: Kit) {
     head.add(nose);
   }
   const earL = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.06, 0.04), k.flesh);
+  earL.name = "ear";
   earL.position.set(-0.16, 0, 0);
   const earR = earL.clone();
   earR.position.x = 0.16;
