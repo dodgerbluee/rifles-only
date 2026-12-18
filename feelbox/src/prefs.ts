@@ -29,15 +29,17 @@ export type Prefs = {
 
 const factoryBank = parseCrosshairBank(FACTORY_CROSSHAIRS, 0);
 
+const firstKit: Appearance = { ...DEFAULT_LOOK, hat: "helmet", hair: "buzz", shirt: "henley", beard: "stubble" };
+
 const defaults: Prefs = {
   name: "",
   playerKey: "",
   sens: 1,
   volume: 0.7,
   skin: "rifle",
-  look: { ...DEFAULT_LOOK },
-  lookId: packLook(DEFAULT_LOOK),
-  meshStyle: "current",
+  look: { ...firstKit },
+  lookId: packLook(firstKit),
+  meshStyle: "rifleman",
   loadout: { ...DEFAULT_LOADOUT },
   crosshairSlot: factoryBank.crosshairSlot,
   crosshairs: factoryBank.crosshairs,
@@ -54,7 +56,7 @@ export function onPrefsSaved(fn: () => void) {
 function load(): Prefs {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return { ...defaults, look: { ...DEFAULT_LOOK }, crosshairs: parseCrosshairBank(FACTORY_CROSSHAIRS, 0).crosshairs };
+    if (!raw) return { ...defaults, look: { ...firstKit }, crosshairs: parseCrosshairBank(FACTORY_CROSSHAIRS, 0).crosshairs };
     const p = JSON.parse(raw) as Partial<Prefs> & { lookId?: string };
     const lookId = typeof p.lookId === "string" ? p.lookId.trim().slice(0, 64) : "";
     const look = parseLook(lookId || p.look) ?? parseLook(p.look) ?? parseLook(p.skin) ?? { ...DEFAULT_LOOK };
@@ -67,7 +69,7 @@ function load(): Prefs {
       team: p.team === "stone" || p.team === "ember" ? p.team : undefined,
       look,
       lookId: lookId || packLook(look),
-      meshStyle: parseMeshId(p.meshStyle) ?? "current",
+      meshStyle: parseMeshId(p.meshStyle) ?? "rifleman",
       skin: skinFromLook(look),
       loadout: parseLoadout(p.loadout),
       crosshairSlot: bank.crosshairSlot,
@@ -76,9 +78,9 @@ function load(): Prefs {
   } catch {
     return {
       ...defaults,
-      look: { ...DEFAULT_LOOK },
-      lookId: packLook(DEFAULT_LOOK),
-      meshStyle: "current",
+      look: { ...firstKit },
+      lookId: packLook(firstKit),
+      meshStyle: "rifleman",
       loadout: { ...DEFAULT_LOADOUT },
       crosshairs: parseCrosshairBank(FACTORY_CROSSHAIRS, 0).crosshairs,
     };

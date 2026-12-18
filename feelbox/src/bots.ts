@@ -385,7 +385,10 @@ export function updateBots(
 
     b.root.position.set(b.x, b.y, b.z);
     b.root.rotation.y = b.yaw;
-    b.rifle.rotation.x = b.aim ? -0.12 : 0.08;
+    if (b.rifle.userData.shouldered) {
+      // Raise the whole upper body so the hands stay locked to the grip.
+      b.body.rotation.x += ((b.aim ? .17 : 0) - b.body.rotation.x) * .2;
+    } else b.rifle.rotation.x = b.aim ? -0.12 : 0.08;
     stepWalkFromPos(b.root, b.x, b.z, true);
     const moved = Math.hypot(b.x - b.lastX, b.z - b.lastZ);
     if (b.aim || time < b.pauseUntil) b.stuckT = 0;

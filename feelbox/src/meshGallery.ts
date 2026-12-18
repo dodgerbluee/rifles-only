@@ -20,7 +20,7 @@ const ground = new THREE.Mesh(
 ground.rotation.x = -Math.PI / 2;
 scene.add(ground);
 
-const gap = 2.7;
+const gap = 1.65;
 const n = MESH_STYLES.length;
 const look = packLook(DEFAULT_LOOK);
 
@@ -46,7 +46,7 @@ MESH_STYLES.forEach((style, i) => {
   label.position.set(root.position.x, 2.12, -0.55);
   scene.add(label);
 });
-meshStyle.current = "cs2";
+meshStyle.current = "rifleman";
 
 const camera = new THREE.PerspectiveCamera(34, 1, 0.08, 40);
 camera.position.set(0, 1.48, -6.4);
