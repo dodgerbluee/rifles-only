@@ -2,6 +2,7 @@
  * Rifles Only — Last Wire on Wharf. 5v5, bots fill seats, a join takes a bot's slot.
  */
 import "./style.css";
+import { supportGlove } from "./rifleModel";
 import * as THREE from "three";
 import { collideXZ, groundHeight, inSite, rayShot, rayWorld, spawnYaw } from "./world";
 import { buildMap, MAPS, LAYOUT_SPECS, compileLayout, specForMap, type MapId } from "./maps";
@@ -1857,15 +1858,8 @@ function lockerStageRect(el: HTMLElement | null) {
   if (!el || el.hidden) return null;
   const rect = el.getBoundingClientRect();
   if (rect.width < 8 || rect.height < 8) return null;
-  const dpr = renderer.getPixelRatio();
-  return {
-    cssW: rect.width,
-    cssH: rect.height,
-    x: Math.floor(rect.left * dpr),
-    y: Math.floor((innerHeight - rect.bottom) * dpr),
-    w: Math.max(1, Math.floor(rect.width * dpr)),
-    h: Math.max(1, Math.floor(rect.height * dpr)),
-  };
+  // WebGLRenderer applies pixel ratio to viewport and scissor coordinates.
+  return { x: rect.left, y: innerHeight - rect.bottom, w: rect.width, h: rect.height };
 }
 
 function renderLockerStage(
@@ -1876,10 +1870,11 @@ function renderLockerStage(
   const stage = lockerStageRect(el);
   if (!stage) return;
   place();
-  cam.aspect = stage.cssW / stage.cssH;
+  const priorAspect = cam.aspect;
+  cam.aspect = stage.w / stage.h;
   cam.updateProjectionMatrix();
   const full = new THREE.Vector2();
-  renderer.getDrawingBufferSize(full);
+  renderer.getSize(full);
   renderer.clearDepth();
   renderer.setScissorTest(true);
   renderer.setScissor(stage.x, stage.y, stage.w, stage.h);
@@ -1887,6 +1882,8 @@ function renderLockerStage(
   renderer.render(scene, cam);
   renderer.setScissorTest(false);
   renderer.setViewport(0, 0, full.x, full.y);
+  cam.aspect = priorAspect;
+  cam.updateProjectionMatrix();
 }
 
 function renderLockerDetail() {
@@ -2814,6 +2811,8 @@ markViewmodel(nadeView);
 const arm = makeRightArm();
 camera.add(arm.root);
 markViewmodel(arm.root);
+const support = supportGlove();
+markViewmodel(support);
 const leftArm = makeLeftArm();
 camera.add(leftArm.root);
 markViewmodel(leftArm.root);
@@ -2824,6 +2823,7 @@ vmKey.layers.set(VM_LAYER);
 camera.add(vmKey);
 
 function hideArms() {
+  support.visible = false;
   arm.root.visible = false;
   leftArm.root.visible = false;
   arm.root.scale.setScalar(1);
@@ -2848,6 +2848,8 @@ function poseHeldHands(
   },
 ) {
   const wrap = opts.aiming && opts.rifleOn && !!hold.adsGrip;
+  support.visible = opts.rifleOn && !opts.aiming && !opts.knifeOn && !opts.nadeOn;
+  if (support.visible && support.parent !== hold.root) hold.root.add(support);
   const handsOn = (opts.rifleOn || opts.knifeOn || opts.nadeOn) && (!opts.aiming || wrap);
   arm.root.visible = handsOn;
   leftArm.root.visible = wrap;

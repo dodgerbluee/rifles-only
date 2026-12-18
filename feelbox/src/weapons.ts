@@ -1,3 +1,4 @@
+import { dressRifle } from "./rifleModel";
 import { illustrate } from "./illustration";
 import * as THREE from "three";
 import { makeMelee } from "./knife-variants";
@@ -137,13 +138,6 @@ function cylY(r: number, len: number, mat: THREE.Material, segs = 8) {
 function cylX(r: number, len: number, mat: THREE.Material, segs = 8) {
   const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, segs), mat);
   m.rotation.z = Math.PI / 2;
-  return m;
-}
-
-/** Capsule along local Z. `mid` is the cylindrical span between hemispheres. */
-function capZ(r: number, mid: number, mat: THREE.Material, segs = 8) {
-  const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, mid, 4, segs), mat);
-  m.rotation.x = Math.PI / 2;
   return m;
 }
 
@@ -379,14 +373,18 @@ function karScope(root: THREE.Group, recTop: number, steel: THREE.Material) {
   const midZ = -0.055;
   place(root, cylZ(tubeR, tubeLen, steel, 10), 0, axisY, midZ);
   place(root, cylZ(0.008, 0.018, steel, 10), 0, axisY, midZ + tubeLen * 0.5 + 0.004);
-  const ocular = new THREE.Mesh(new THREE.TorusGeometry(0.0042, 0.0011, 8, 16), steel);
-  ocular.rotation.x = Math.PI / 2;
+  const ocular = new THREE.Mesh(new THREE.TorusGeometry(0.0066, 0.0011, 8, 32), steel);
+  const lens = new THREE.MeshStandardMaterial({ color: 0x203747, emissive: 0x10232d, roughness: 0.19 });
+  lens.userData.rifleFinish = true;
+  place(root, cylZ(0.0057, 0.001, lens, 32), 0, axisY, midZ + tubeLen * 0.5 + 0.0135);
   ocular.userData.karOcular = true;
-  place(root, ocular, 0, axisY, midZ + tubeLen * 0.5 + 0.012);
+  place(root, ocular, 0, axisY, midZ + tubeLen * 0.5 + 0.014);
   place(root, cylZ(0.0085, 0.02, steel, 10), 0, axisY, midZ - tubeLen * 0.5 - 0.002);
   const obj = new THREE.Mesh(new THREE.TorusGeometry(0.006, 0.0012, 8, 16), steel);
-  obj.rotation.x = Math.PI / 2;
-  place(root, obj, 0, axisY, midZ - tubeLen * 0.5 - 0.01);
+  place(root, cylZ(0.0055, 0.001, lens, 32), 0, axisY, midZ - tubeLen * 0.5 - 0.0125);
+  place(root, obj, 0, axisY, midZ - tubeLen * 0.5 - 0.013);
+  for (const z of [midZ - 0.04, midZ + 0.04]) place(root, cylZ(0.008, 0.009, steel, 24), 0, axisY, z);
+  place(root, cylY(0.005, 0.008, steel, 20), 0, axisY + 0.008, midZ);
   const mountH = axisY - recTop;
   place(root, cylY(0.0022, mountH, steel, 6), 0, recTop + mountH * 0.5, midZ + 0.04);
   place(root, cylY(0.0022, mountH, steel, 6), 0, recTop + mountH * 0.5, midZ - 0.04);
@@ -518,26 +516,19 @@ function makeBolt(root: THREE.Group, home: THREE.Vector3, knob: THREE.Vector3) {
   return bolt;
 }
 
-function buildKar98(kind: "kar" | "kar2" | "karscope", world = false): RifleView {
+function buildKar98(kind: "kar" | "kar2" | "karscope"): RifleView {
   const root = new THREE.Group();
   const steel = new THREE.MeshStandardMaterial({ color: 0x1c1e1a, roughness: 0.3, metalness: 0.7 });
-  const wood = new THREE.MeshStandardMaterial({ color: 0x995334, roughness: 0.84, metalness: 0.02 });
   const scoped = kind === "karscope";
   const twoU = kind === "kar2";
 
   const axisY = 0.034;
   const recR = 0.013;
   const barR = 0.0072;
-  place(root, capZ(0.028, 0.12, wood), 0, 0.002, 0.18);
-  place(root, new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 8), wood), 0, -0.028, 0.22);
-  place(root, capZ(0.02, 0.1, wood), 0, 0.01, 0.04);
-  place(root, capZ(0.016, 0.3, wood), 0, 0.012, -0.18);
-  place(root, cylZ(recR, 0.14, steel), 0, axisY, -0.02);
   place(root, cylZ(barR, 0.42, steel, 8), 0, axisY, -0.3);
 
   const bolt = makeBolt(root, new THREE.Vector3(0, axisY, 0.02), new THREE.Vector3(0.056, -0.031, 0));
-  place(bolt, cylX(0.005, 0.048, steel, 6), 0.034, 0.004, 0);
-  place(bolt, cylY(0.005, 0.034, steel, 6), 0.056, -0.014, 0);
+  dressRifle(root, bolt, false);
 
   const recTop = axisY + recR;
   const barTop = axisY + barR;
@@ -599,7 +590,7 @@ export function makeKar98Two(): RifleView {
 
 /** Third-person held Kar — same mesh as the iron viewmodel, not a stub or scoped glass. */
 export function makeWorldKar() {
-  const view = buildKar98("kar", true);
+  const view = buildKar98("kar");
   view.flash.visible = false;
   view.clip.visible = false;
   for (const round of view.rounds) round.visible = false;
@@ -622,21 +613,14 @@ export function makeKar98Scoped(): RifleView {
 export function makeMosin(): RifleView {
   const root = new THREE.Group();
   const steel = new THREE.MeshStandardMaterial({ color: 0x303a54, roughness: 0.36, metalness: 0.62 });
-  const wood = new THREE.MeshStandardMaterial({ color: 0x3d2816, roughness: 0.88, metalness: 0.02 });
 
   const axisY = 0.034;
   const recR = 0.013;
   const barR = 0.0074;
-  place(root, capZ(0.026, 0.14, wood), 0, 0.004, 0.2);
-  place(root, capZ(0.018, 0.12, wood), 0, 0.012, 0.06);
-  place(root, capZ(0.015, 0.34, wood), 0, 0.014, -0.16);
-  place(root, cylZ(recR, 0.18, steel), 0, axisY, 0.02);
-  place(root, cylZ((recR + barR) * 0.5, 0.05, steel, 8), 0, axisY, -0.08);
   place(root, cylZ(barR, 0.5, steel, 8), 0, axisY, -0.32);
-  place(root, new THREE.Mesh(new THREE.CapsuleGeometry(0.015, 0.026, 4, 8), wood), 0, -0.014, 0.04);
 
   const bolt = makeBolt(root, new THREE.Vector3(0, axisY, 0.04), new THREE.Vector3(0.074, 0.006, 0));
-  place(bolt, cylX(0.005, 0.068, steel, 6), 0.04, 0.006, 0);
+  dressRifle(root, bolt, true);
 
   const recTop = axisY + recR;
   const ringR = 0.0031;

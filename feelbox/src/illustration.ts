@@ -8,7 +8,7 @@ export function illustrate(root: THREE.Object3D, environment = false) {
   root.traverse(obj => {
     if (!(obj instanceof THREE.Mesh)) return;
     const material = obj.material;
-    if (!(material instanceof THREE.MeshStandardMaterial) || visited.has(material)) return;
+    if (!(material instanceof THREE.MeshStandardMaterial) || material.userData.rifleFinish || visited.has(material)) return;
     visited.add(material);
     material.customProgramCacheKey = () => environment ? "painted" : "cel";
     material.onBeforeCompile = shader => {
