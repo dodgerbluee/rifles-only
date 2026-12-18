@@ -1,3 +1,4 @@
+import { isActivelyCutting } from "./holdSound";
 import { tuning } from "./tuning";
 
 export type Team = "ember" | "stone";
@@ -42,6 +43,8 @@ export type Match = {
   lastJoin: string;
   matchOverPending: boolean;
   lastWinner: Team | null;
+  lastPlanterId: number | null;
+  lastCutterId: number | null;
   mapTitle: string;
   firstTo: number;
   swapAfter: number;
@@ -63,7 +66,14 @@ export type WireActor = {
 
 export const FREEZE_TIME = 2.8;
 export const END_HOLD = 4.2;
-export const BESTPLAY_HOLD = 10;
+export const BESTPLAY_HOLD = 22;
+
+/** Cap the Best Play phase to the reel's wall time so the tag does not linger after playback. */
+export function recapHoldFromReel(wall: number, hold = BESTPLAY_HOLD) {
+  if (!Number.isFinite(wall) || wall <= 0) return Math.min(hold, 2.4);
+  return Math.max(0.35, Math.min(hold, wall + 0.45));
+}
+
 export const FIRST_TO = 6;
 export const SWAP_AFTER = 5;
 export const CHAMPIONS_HOLD = 20;
@@ -107,6 +117,8 @@ export function createMatch(opts?: {
     lastJoin: "",
     matchOverPending: false,
     lastWinner: null,
+    lastPlanterId: null,
+    lastCutterId: null,
     mapTitle: opts?.mapTitle ?? "Wharf",
     firstTo: opts?.firstTo ?? FIRST_TO,
     swapAfter: opts?.swapAfter ?? SWAP_AFTER,
@@ -214,6 +226,7 @@ export function claimSlot(m: Match, team: Team, name: string): Slot | null {
   bot.kind = "human";
   bot.name = who;
   bot.occupant = undefined;
+  bot.playerKey = undefined;
   m.lastJoin = `${who} took ${team === "ember" ? "Ember" : "Stone"} · ${left} left`;
   return bot;
 }
@@ -221,6 +234,7 @@ export function claimSlot(m: Match, team: Team, name: string): Slot | null {
 export function vacateSlot(m: Match, slot: Slot) {
   slot.kind = "bot";
   slot.occupant = undefined;
+  slot.playerKey = undefined;
   slot.name = restBotName(slot, m.perTeam);
 }
 
@@ -240,6 +254,15 @@ export function actorTag(name: string | undefined | null, occupant?: string | nu
   const o = occupant?.trim();
   if (o && o !== n && !/^you$/i.test(o)) return `${n} (${o})`;
   return n;
+}
+
+export function podiumWho(name?: string | null, occupant?: string | null) {
+  if (!(name ?? "").trim() && !(occupant ?? "").trim()) return "—";
+  return actorTag(name, occupant);
+}
+
+export function podiumSide(team?: Team | null) {
+  return team === "ember" ? "Ember" : team === "stone" ? "Stone" : "";
 }
 
 export function slotTag(slot: Slot | undefined, occupant?: string | null) {
@@ -335,6 +358,46 @@ export function isPlanting(
   return inSite("loft", actor.x, actor.z, actor.y) || inSite("well", actor.x, actor.z, actor.y);
 }
 
+/** Planting or cutting locks WASD / jump so the hold cannot be walked. */
+export function isWireRooted(
+  m: Match,
+  actor: { id: number; team: Team; x: number; y: number; z: number; alive: boolean; holdingUse: boolean },
+  inSite: (site: SiteId, x: number, z: number, y: number) => boolean,
+) {
+  if (isPlanting(m, actor, inSite)) return true;
+  return isActivelyCutting({
+    phase: m.phase,
+    wireMode: m.wire.mode,
+    holdingUse: actor.holdingUse,
+    alive: actor.alive,
+    cutterTeam: actor.team,
+    watchTeam: watchingTeam(m),
+    x: actor.x,
+    y: actor.y,
+    z: actor.z,
+    wx: m.wire.x,
+    wy: m.wire.y,
+    wz: m.wire.z,
+  });
+}
+
+/** Dead players only camera-lock teammates (bots and humans). */
+export function filterDeathSpec<T extends { id: number; team: Team }>(
+  roster: T[],
+  observer: { id: number; team?: Team },
+): T[] {
+  if (!observer.team) return [];
+  return roster.filter((s) => s.team === observer.team && s.id !== observer.id);
+}
+
+/** Generous walk-over reach so a dropped Wire is not missed to lag or a tight corner. */
+export const WIRE_PICK_XZ = 2.05;
+export const WIRE_PICK_Y = 1.95;
+
+export function inWirePickupReach(ax: number, ay: number, az: number, wx: number, wy: number, wz: number) {
+  return Math.hypot(ax - wx, az - wz) < WIRE_PICK_XZ && Math.abs(ay - wy) < WIRE_PICK_Y;
+}
+
 export function tickPlantHold(
   m: Match,
   dt: number,
@@ -377,6 +440,7 @@ function groundWire(x: number, y: number, z: number): WireState {
 
 export function plantWire(m: Match, site: SiteId, x: number, y: number, z: number) {
   if (m.phase !== "live" || m.wire.mode !== "carried") return;
+  m.lastPlanterId = m.wire.carrierId;
   m.phase = "planted";
   m.bombTime = tuning.fuse;
   m.wire.mode = "planted";
@@ -398,11 +462,33 @@ export function dropWire(m: Match, x: number, y: number, z: number) {
 export function pickupWire(m: Match, id: number, team: Team) {
   if (m.wire.mode !== "ground") return false;
   if (team !== plantingTeam(m)) return false;
-  if (!slotById(m, id)?.alive) return false;
   m.wire.mode = "carried";
   m.wire.carrierId = id;
   m.plantBreak = false;
   return true;
+}
+
+function wirePeople(ctx: {
+  holdingUse: boolean;
+  actor: { id: number; team: Team; x: number; y: number; z: number; alive: boolean; fired?: boolean };
+  actors?: WireActor[];
+}): WireActor[] {
+  return (
+    ctx.actors ??
+    (ctx.actor
+      ? [{ ...ctx.actor, holdingUse: ctx.holdingUse }]
+      : [])
+  );
+}
+
+function tryPickupGroundWire(m: Match, people: WireActor[]) {
+  if (m.wire.mode !== "ground") return;
+  for (const a of people) {
+    if (!a.alive || a.team !== plantingTeam(m)) continue;
+    if (!inWirePickupReach(a.x, a.y, a.z, m.wire.x, m.wire.y, m.wire.z)) continue;
+    pickupWire(m, a.id, a.team);
+    return;
+  }
 }
 
 function holdEmptyServer(m: Match, spawn: { x: number; y: number; z: number }) {
@@ -490,6 +576,7 @@ export function tickMatch(
       m.phase = "live";
       m.timeLeft = tuning.round;
     }
+    tryPickupGroundWire(m, wirePeople(ctx));
     return;
   }
 
@@ -513,19 +600,8 @@ export function tickMatch(
       return finish(m, watchingTeam(m), "The Bomb was cut");
   }
 
-  const people =
-    ctx.actors ??
-    (ctx.actor
-      ? [{ ...ctx.actor, holdingUse: ctx.holdingUse }]
-      : []);
-
-  for (const a of people) {
-    if (!a.alive) continue;
-    if (m.wire.mode === "ground") {
-      const d = Math.hypot(a.x - m.wire.x, a.z - m.wire.z);
-      if (d < 1.15 && a.team === plantingTeam(m)) pickupWire(m, a.id, a.team);
-    }
-  }
+  const people = wirePeople(ctx);
+  tryPickupGroundWire(m, people);
 
   const carrier = people.find((a) => a.id === m.wire.carrierId);
   if (tickPlantHold(m, dt, carrier, ctx.inSite)) {
@@ -541,6 +617,17 @@ export function tickMatch(
         if (d < 1.35 && Math.abs(a.y - m.wire.y) < 1.6) cutting = true;
       }
       if (cutting) {
+        if (m.lastCutterId == null) {
+          const cutter = people.find(
+            (a) =>
+              a.alive &&
+              a.team === watchingTeam(m) &&
+              a.holdingUse &&
+              Math.hypot(a.x - m.wire.x, a.z - m.wire.z) < 1.35 &&
+              Math.abs(a.y - m.wire.y) < 1.6,
+          );
+          if (cutter) m.lastCutterId = cutter.id;
+        }
         m.wire.cutHold += dt;
         if (m.wire.cutHold >= tuning.cut) finish(m, watchingTeam(m), "The Bomb was cut");
       }
@@ -588,6 +675,8 @@ function nextRound(m: Match, spawn: { x: number; y: number; z: number }) {
   m.bombTime = tuning.fuse;
   m.endText = "";
   m.matchOverPending = false;
+  m.lastPlanterId = null;
+  m.lastCutterId = null;
   for (const s of m.slots) s.alive = true;
   m.wire = groundWire(spawn.x, spawn.y + 0.2, spawn.z);
   giveWireToPlanter(m);
@@ -606,6 +695,8 @@ export function restartMatch(m: Match, spawn: { x: number; y: number; z: number 
   m.matchOverPending = false;
   m.lastWinner = null;
   m.lastJoin = "Match restarted";
+  m.lastPlanterId = null;
+  m.lastCutterId = null;
   for (const s of m.slots) s.alive = true;
   m.wire = groundWire(spawn.x, spawn.y + 0.2, spawn.z);
   giveWireToPlanter(m);

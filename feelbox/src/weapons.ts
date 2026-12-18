@@ -3,10 +3,10 @@ import * as THREE from "three";
 import { makeMelee } from "./knife-variants";
 import type { MeleeId } from "./look";
 
-export type RifleId = "kar" | "karscope" | "mosin";
+export type RifleId = "kar" | "kar2" | "karscope" | "mosin";
 
 export function isRifleId(id: string): id is RifleId {
-  return id === "kar" || id === "karscope" || id === "mosin";
+  return id === "kar" || id === "kar2" || id === "karscope" || id === "mosin";
 }
 
 export function isMauser(id: RifleId) {
@@ -16,6 +16,7 @@ export function isMauser(id: RifleId) {
 export function rifleFromWeapon(w: string): RifleId {
   if (w === "mosin") return "mosin";
   if (w === "karscope") return "karscope";
+  if (w === "kar2") return "kar2";
   return "kar";
 }
 
@@ -32,6 +33,7 @@ export type RifleSpec = {
 
 export const RIFLES: Record<RifleId, RifleSpec> = {
   kar: { name: "Kar98k", mag: 5, cycle: 0.74, adsFov: 52, adsSens: 0.38, glass: false },
+  kar2: { name: "Kar98k-2", mag: 5, cycle: 0.74, adsFov: 52, adsSens: 0.38, glass: false },
   karscope: { name: "Kar98k Scoped", mag: 5, cycle: 0.8, adsFov: 26, adsSens: 0.26, glass: true },
   mosin: { name: "Mosin", mag: 5, cycle: 0.9, adsFov: 40, adsSens: 0.42, glass: false },
 };
@@ -45,6 +47,10 @@ export type RifleView = {
   bolt: THREE.Group;
   rounds: THREE.Mesh[];
   clip: THREE.Group;
+  /** Local points where iron ADS hands wrap the barrel. */
+  adsGrip?: { left: THREE.Vector3; right: THREE.Vector3 };
+  /** Extra pitch so iron ADS looks down onto the barrel, not down a tube. */
+  adsPitch?: number;
 };
 
 export type RightArm = {
@@ -113,6 +119,17 @@ function cylZ(r: number, len: number, mat: THREE.Material, segs = 10) {
   return m;
 }
 
+/** Open tube along local Z so you can look through it. */
+function pipeZ(r: number, len: number, mat: THREE.Material, segs = 8) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, segs, 1, true), mat);
+  m.rotation.x = Math.PI / 2;
+  return m;
+}
+
+function ringZ(inner: number, outer: number, mat: THREE.Material, segs = 8) {
+  return new THREE.Mesh(new THREE.RingGeometry(inner, outer, segs), mat);
+}
+
 function cylY(r: number, len: number, mat: THREE.Material, segs = 8) {
   return new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, segs), mat);
 }
@@ -168,11 +185,190 @@ function alignY(mesh: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3) {
 }
 
 /** Kar98k tangent rear: open-top U (two uprights + floor). No hood. */
-function karLeafRear(root: THREE.Group, z: number, floorY: number, steel: THREE.Material, earH = 0.009, gap = 0.0052) {
+function karLeafRear(root: THREE.Group, z: number, floorY: number, steel: THREE.Material, earH = 0.009, gap = 0.0052, hipOnly = false) {
   const thick = 0.0028;
-  place(root, cylY(thick, earH, steel, 6), -gap, floorY + earH * 0.5, z);
-  place(root, cylY(thick, earH, steel, 6), gap, floorY + earH * 0.5, z);
-  place(root, cylX(thick, gap * 2 + thick, steel, 6), 0, floorY, z);
+  const parts = [
+    place(root, cylY(thick, earH, steel, 6), -gap, floorY + earH * 0.5, z),
+    place(root, cylY(thick, earH, steel, 6), gap, floorY + earH * 0.5, z),
+    place(root, cylX(thick, gap * 2 + thick, steel, 6), 0, floorY, z),
+  ];
+  if (hipOnly) for (const m of parts) m.userData.karHipBarrel = true;
+}
+
+/**
+ * Stock Kar iron: option-3 rounded U, 35% shorter, flared cutout, aiming bar.
+ * adsPos is unchanged.
+ */
+function karIronRearStock(root: THREE.Group, z: number, floorY: number, steel: THREE.Material) {
+  const earH = 0.026 * 1.85 * 0.6 * 0.5 * 0.65;
+  const recW = 0.026;
+  const sink = 0.011;
+  const bw = recW * 0.5 + 0.0012;
+  const barW = 0.003;
+  const barH = earH * 0.7;
+  const barD = 0.008;
+  const depth = 0.018;
+  const cutW = barW + 2 * (2 * barW);
+  const botW = cutW * 0.5;
+  const topW = botW * 1.32;
+  const notchFloor = 0.001;
+  const roundH = (earH - notchFloor) * 0.38;
+  const leaf = new THREE.Shape();
+  leaf.moveTo(-bw, -sink);
+  leaf.lineTo(-bw, earH);
+  leaf.lineTo(-topW, earH);
+  leaf.lineTo(-botW, notchFloor + roundH);
+  leaf.quadraticCurveTo(-botW, notchFloor, 0, notchFloor);
+  leaf.quadraticCurveTo(botW, notchFloor, botW, notchFloor + roundH);
+  leaf.lineTo(topW, earH);
+  leaf.lineTo(bw, earH);
+  leaf.lineTo(bw, -sink);
+  leaf.closePath();
+  const geo = new THREE.ExtrudeGeometry(leaf, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: 0.0005,
+    bevelSize: 0.0004,
+    bevelSegments: 1,
+    curveSegments: 8,
+  });
+  geo.translate(0, 0, -depth / 2);
+  const rear = new THREE.Mesh(geo, steel);
+  rear.userData.karIronRear = true;
+  rear.userData.karIronNotchW = cutW;
+  rear.userData.karIronTopW = topW * 2;
+  place(root, rear, 0, floorY, z);
+
+  const aimY = floorY + 0.005;
+  const barY = Math.min(aimY, floorY + earH - barH * 0.5);
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(barW, barH, barD), steel);
+  bar.position.set(0, barY, z + 0.001);
+  bar.userData.karPoiBar = true;
+  root.add(bar);
+}
+
+/** Kar98k-2 iron profile vs the last two-piece U. ADS pose is unchanged. */
+const KAR2_SIGHT = 0.6;
+
+/**
+ * Kar98k-2 rounded leaf: thick arms, flared cutout. The square hood sits behind it.
+ */
+function karIronRear(root: THREE.Group, z: number, floorY: number, steel: THREE.Material) {
+  const earH = 0.026 * 1.85 * 0.6 * 0.5 * 0.65 * KAR2_SIGHT;
+  const recW = 0.026 * KAR2_SIGHT;
+  const sink = 0.011;
+  const barW = 0.003 * KAR2_SIGHT;
+  const depth = 0.009 * 1.5;
+  const cutW = barW + 2 * (2 * barW);
+  const botW = cutW * 0.5;
+  const topW = botW * 1.32;
+  const earThick = recW * 0.5 + 0.0012 * KAR2_SIGHT - topW;
+  const bw = topW + earThick * 1.5;
+  const notchFloor = 0.001;
+  const roundH = (earH - notchFloor) * 0.38;
+  const leaf = new THREE.Shape();
+  leaf.moveTo(-bw, -sink);
+  leaf.lineTo(-bw, earH);
+  leaf.lineTo(-topW, earH);
+  leaf.lineTo(-botW, notchFloor + roundH);
+  leaf.quadraticCurveTo(-botW, notchFloor, 0, notchFloor);
+  leaf.quadraticCurveTo(botW, notchFloor, botW, notchFloor + roundH);
+  leaf.lineTo(topW, earH);
+  leaf.lineTo(bw, earH);
+  leaf.lineTo(bw, -sink);
+  leaf.closePath();
+  const geo = new THREE.ExtrudeGeometry(leaf, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: 0.0005,
+    bevelSize: 0.0004,
+    bevelSegments: 1,
+    curveSegments: 8,
+  });
+  geo.translate(0, 0, -depth / 2);
+  const rear = new THREE.Mesh(geo, steel);
+  rear.userData.karIronRear = true;
+  rear.userData.karIronNotchW = cutW;
+  rear.userData.karIronTopW = topW * 2;
+  rear.userData.karIronOuterW = bw * 2;
+  rear.userData.karIronDepth = depth;
+  rear.userData.karIronScale = KAR2_SIGHT;
+  place(root, rear, 0, floorY, z);
+}
+
+/**
+ * Square hood whose arms sit outside the rounded U. Same black as the
+ * rifle, with clipped corners and a slightly drier sheen so the two
+ * pieces read as separate if you look. The U floor covers about 1/5 of
+ * the aiming rectangle. adsPos is unchanged.
+ */
+function karIronForeU(
+  root: THREE.Group,
+  z: number,
+  floorY: number,
+  steel: THREE.Material,
+  depth: number,
+) {
+  const roundEarH = 0.026 * 1.85 * 0.6 * 0.5 * 0.65 * KAR2_SIGHT;
+  const earH = roundEarH * 1.55 * 0.95;
+  const recW = 0.026 * KAR2_SIGHT;
+  const barW = 0.003 * KAR2_SIGHT;
+  const cutW = barW + 2 * (2 * barW);
+  const botW = cutW * 0.5;
+  const topW = botW * 1.32;
+  const earThick = recW * 0.5 + 0.0012 * KAR2_SIGHT - topW;
+  const roundBw = topW + earThick * 1.5;
+  const bw = (roundBw + 0.013 * KAR2_SIGHT) * 1.1;
+  const nw = (topW + 0.0012 * KAR2_SIGHT) * 1.22;
+  const sink = 0.011;
+  const barH = roundEarH * 0.7;
+  const aimLocal = 0.005;
+  const barMin = aimLocal - barH * 0.5;
+  const notchFloor = barMin + barH * 0.2;
+  const ch = 0.0022 * KAR2_SIGHT;
+  const leaf = new THREE.Shape();
+  leaf.moveTo(-bw, -sink);
+  leaf.lineTo(-bw, earH - ch);
+  leaf.lineTo(-bw + ch, earH);
+  leaf.lineTo(-nw, earH);
+  leaf.lineTo(-nw, notchFloor);
+  leaf.lineTo(nw, notchFloor);
+  leaf.lineTo(nw, earH);
+  leaf.lineTo(bw - ch, earH);
+  leaf.lineTo(bw, earH - ch);
+  leaf.lineTo(bw, -sink);
+  leaf.closePath();
+  const geo = new THREE.ExtrudeGeometry(leaf, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: 0.0004,
+    bevelSize: 0.0003,
+    bevelSegments: 1,
+    curveSegments: 1,
+  });
+  geo.translate(0, 0, -depth / 2);
+  const hoodMat = steel.clone();
+  if (hoodMat instanceof THREE.MeshStandardMaterial) {
+    hoodMat.roughness = 0.5;
+    hoodMat.metalness = 0.52;
+  }
+  const hood = new THREE.Mesh(geo, hoodMat);
+  hood.userData.karIronForeU = true;
+  hood.userData.karIronDepth = depth;
+  hood.userData.karIronOuterW = bw * 2;
+  hood.userData.karIronHoleW = nw * 2;
+  hood.userData.karIronChamfer = ch;
+  hood.userData.karIronNotchFloor = notchFloor;
+  hood.userData.karIronScale = KAR2_SIGHT;
+  place(root, hood, 0, floorY, z);
+
+  const barD = 0.01;
+  const aimY = floorY + aimLocal;
+  const barY = Math.min(aimY, floorY + earH - barH * 0.5);
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(barW, barH, barD), steel);
+  bar.position.set(0, barY, z - depth / 2 - barD * 0.1);
+  bar.userData.karPoiBar = true;
+  root.add(bar);
 }
 
 /** ZF39-style tube on the receiver. ADS glass is 2D; this is the hip silhouette. */
@@ -197,6 +393,119 @@ function karScope(root: THREE.Group, recTop: number, steel: THREE.Material) {
   return { axisY, ocularZ: ocular.position.z };
 }
 
+/**
+ * Open-tangent Kar picture: the eye sits over the bolt shroud, not in a tube.
+ */
+function karIronSight(root: THREE.Group, axisY: number, _steel: THREE.Material) {
+  const g = new THREE.Group();
+  g.userData.karIronSight = true;
+  g.visible = false;
+  root.add(g);
+
+  const segs = 8;
+  const nearR = 0.039;
+  const faceZ = 0.024;
+  const eye = 0.1;
+  const lookLift = 0.013;
+  const blued = new THREE.MeshStandardMaterial({
+    color: 0x2a2c26,
+    roughness: 0.55,
+    metalness: 0.36,
+    flatShading: true,
+  });
+  const worn = new THREE.MeshStandardMaterial({
+    color: 0x3c3e36,
+    roughness: 0.6,
+    metalness: 0.26,
+    flatShading: true,
+  });
+  const dark = new THREE.MeshStandardMaterial({
+    color: 0x151613,
+    roughness: 0.78,
+    metalness: 0.18,
+    flatShading: true,
+  });
+  const skin = new THREE.MeshStandardMaterial({
+    color: 0xb08968,
+    roughness: 0.78,
+    metalness: 0.04,
+    flatShading: true,
+  });
+  const stockMat = new THREE.MeshStandardMaterial({
+    color: 0x5a3824,
+    roughness: 0.88,
+    metalness: 0.02,
+    flatShading: true,
+  });
+  // Broad bolt sleeve and barrel leave the receiver low in the sight picture.
+  place(g, cylZ(nearR, 0.05, blued, segs), 0, axisY - 0.012, faceZ - 0.022);
+  place(g, cylZ(0.031, 0.035, worn, segs), 0, axisY - 0.012, faceZ - 0.06);
+  place(g, cylZ(0.022, 0.18, blued, segs), 0, axisY + 0.002, faceZ - 0.15);
+
+  // Tangent rear: an open notch above the shroud, never a scope ocular.
+  const earH = 0.03;
+  const earZ = faceZ - 0.005;
+  const leftEar = new THREE.Mesh(new THREE.BoxGeometry(0.006, earH, 0.012), worn);
+  leftEar.position.set(-0.0065, axisY + nearR - 0.004 + earH * 0.5, earZ);
+  g.add(leftEar);
+  const rightEar = new THREE.Mesh(new THREE.BoxGeometry(0.006, earH, 0.012), worn);
+  rightEar.position.set(0.0065, axisY + nearR - 0.004 + earH * 0.5, earZ);
+  g.add(rightEar);
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.005, 0.012), blued);
+  bar.position.set(0, axisY + nearR - 0.004, earZ);
+  g.add(bar);
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.003, 0.019, 0.007), worn);
+  blade.position.set(0, axisY + 0.027, faceZ - 0.34);
+  g.add(blade);
+
+  const lug = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.018, 0.028), worn);
+  lug.position.set(-nearR * 0.65, axisY - nearR * 0.45, faceZ - 0.02);
+  g.add(lug);
+
+  const stock = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.042, 0.2), stockMat);
+  stock.position.set(-0.062, axisY - 0.05, faceZ - 0.02);
+  stock.rotation.z = 0.28;
+  g.add(stock);
+
+  function wrapHand(side: 1 | -1) {
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.016, 6, 5), skin);
+    palm.scale.set(0.85, 1.05, 1.3);
+    palm.position.set(side * (nearR + 0.012), axisY + 0.004, faceZ - 0.042);
+    g.add(palm);
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.006, 0.015, 2, 5), skin);
+    thumb.position.set(side * nearR * 0.82, axisY + nearR * 0.85, faceZ - 0.018);
+    thumb.rotation.z = -side * 0.85;
+    thumb.rotation.x = 0.25;
+    g.add(thumb);
+    for (let i = 0; i < 4; i++) {
+      const t = i / 3;
+      const f = new THREE.Mesh(new THREE.CapsuleGeometry(0.0048, 0.016, 2, 5), skin);
+      f.position.set(
+        side * (nearR + 0.004 - t * 0.004),
+        axisY + nearR * 0.35 - t * 0.008,
+        faceZ - 0.028 - t * 0.008,
+      );
+      f.rotation.z = -side * 0.95;
+      f.rotation.x = 0.45;
+      g.add(f);
+    }
+  }
+  wrapHand(-1);
+  wrapHand(1);
+
+  return {
+    axisY,
+    faceZ,
+    eye,
+    lookY: axisY + lookLift,
+    pitch: -0.2,
+    grip: {
+      left: new THREE.Vector3(-nearR - 0.01, axisY, faceZ - 0.04),
+      right: new THREE.Vector3(nearR + 0.01, axisY, faceZ - 0.04),
+    },
+  };
+}
+
 function makeBolt(root: THREE.Group, home: THREE.Vector3, knob: THREE.Vector3) {
   const bolt = new THREE.Group();
   bolt.position.copy(home);
@@ -209,10 +518,12 @@ function makeBolt(root: THREE.Group, home: THREE.Vector3, knob: THREE.Vector3) {
   return bolt;
 }
 
-function buildKar98(scoped: boolean): RifleView {
+function buildKar98(kind: "kar" | "kar2" | "karscope", world = false): RifleView {
   const root = new THREE.Group();
-  const steel = new THREE.MeshStandardMaterial({ color: 0x354260, roughness: 0.3, metalness: 0.7 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x1c1e1a, roughness: 0.3, metalness: 0.7 });
   const wood = new THREE.MeshStandardMaterial({ color: 0x995334, roughness: 0.84, metalness: 0.02 });
+  const scoped = kind === "karscope";
+  const twoU = kind === "kar2";
 
   const axisY = 0.034;
   const recR = 0.013;
@@ -231,17 +542,34 @@ function buildKar98(scoped: boolean): RifleView {
   const recTop = axisY + recR;
   const barTop = axisY + barR;
   const uH = scoped ? 0.007 : 0.01;
-  karLeafRear(root, -0.08, recTop, steel, uH, scoped ? 0.0046 : 0.0054);
+  if (scoped) karLeafRear(root, -0.08, recTop, steel, uH, 0.0046);
+  else if (twoU) {
+    const roundZ = -0.08;
+    const roundDepth = 0.009 * 1.5;
+    const nest = roundDepth * 0.55;
+    const outside = 0.022;
+    const boxyDepth = roundDepth + outside - nest;
+    const boxyZ = roundZ - (nest + outside) / 2;
+    karIronRear(root, roundZ, recTop, steel);
+    karIronForeU(root, boxyZ, recTop, steel, boxyDepth);
+  } else {
+    karIronRearStock(root, -0.08, recTop, steel);
+  }
   const postH = uH * 0.5;
   const postZ = -0.5;
   const rampH = recTop - barTop;
   place(root, cylY(0.0032, rampH, steel, 6), 0, barTop + rampH * 0.5, postZ);
-  place(root, cylY(0.0017, postH, steel, 5), 0, recTop + postH * 0.5, postZ);
-  const wingH = postH + (scoped ? 0.004 : 0.006);
-  place(root, cylY(0.0014, wingH, steel, 5), -0.0044, recTop + wingH * 0.35, postZ);
-  place(root, cylY(0.0014, wingH, steel, 5), 0.0044, recTop + wingH * 0.35, postZ);
-  if (!scoped) {
-    place(root, cylX(0.0012, 0.01, steel, 5), 0, recTop + wingH * 0.72, postZ);
+  if (scoped) {
+    place(root, cylY(0.0017, postH, steel, 5), 0, recTop + postH * 0.5, postZ);
+    const wingH = postH + 0.004;
+    place(root, cylY(0.0014, wingH, steel, 5), -0.0044, recTop + wingH * 0.35, postZ);
+    place(root, cylY(0.0014, wingH, steel, 5), 0.0044, recTop + wingH * 0.35, postZ);
+  } else {
+    const s = twoU ? KAR2_SIGHT : 1;
+    const front = new THREE.Mesh(new THREE.BoxGeometry(0.0022 * s, postH + 0.007 * s, 0.0045), steel);
+    front.position.set(0, recTop + postH, postZ);
+    front.userData.karIronFront = true;
+    root.add(front);
   }
 
   const hipPos = new THREE.Vector3(0.17, -0.16, -0.2);
@@ -253,21 +581,41 @@ function buildKar98(scoped: boolean): RifleView {
 
   const flash = flashMesh(0, axisY, -0.52);
   root.add(flash);
-  const id: RifleId = scoped ? "karscope" : "kar";
-  const { rounds, clip } = makeAmmoKit(root, axisY, id, steel);
+  const { rounds, clip } = makeAmmoKit(root, axisY, kind, steel);
   root.position.copy(hipPos);
   illustrate(root);
-  return { id, root, flash, hipPos, adsPos, bolt, rounds, clip };
+  return { id: kind, root, flash, hipPos, adsPos, bolt, rounds, clip };
 }
 
-/** Karabiner 98k: iron U + post, CoD1 rifle picture. */
+/** Karabiner 98k: stock iron U + post, CoD1 rifle picture. */
 export function makeKar98(): RifleView {
-  return buildKar98(false);
+  return buildKar98("kar");
+}
+
+/** Same rifle with the two-piece U iron. Same ADS pose as stock Kar. */
+export function makeKar98Two(): RifleView {
+  return buildKar98("kar2");
+}
+
+/** Third-person held Kar — same mesh as the iron viewmodel, not a stub or scoped glass. */
+export function makeWorldKar() {
+  const view = buildKar98("kar", true);
+  view.flash.visible = false;
+  view.clip.visible = false;
+  for (const round of view.rounds) round.visible = false;
+  const gun = view.root;
+  gun.position.set(0, 0, 0);
+  gun.rotation.set(0, 0, 0);
+  gun.scale.setScalar(1.25);
+  gun.traverse((o) => {
+    if (o instanceof THREE.Mesh) o.castShadow = true;
+  });
+  return gun;
 }
 
 /** Same rifle with ZF glass. ADS uses the screen overlay. */
 export function makeKar98Scoped(): RifleView {
-  return buildKar98(true);
+  return buildKar98("karscope");
 }
 
 /** Mosin-Nagant 91/30: barrel meets receiver, small peep you look through. */
@@ -376,9 +724,9 @@ export function makeKnife(kind: MeleeId | number = "clip"): THREE.Group {
   return knife;
 }
 
-/** First-person right arm: olive sleeve, forearm, skin hand. Parented to the camera. */
-export function makeRightArm(): RightArm {
+function makeArm(side: 1 | -1): RightArm {
   const root = new THREE.Group();
+  root.userData.armSide = side;
   const sleeveMat = new THREE.MeshStandardMaterial({ color: SLEEVE, roughness: 0.9, metalness: 0.04 });
   const forearmMat = new THREE.MeshStandardMaterial({ color: FOREARM, roughness: 0.86, metalness: 0.04 });
   const skinMat = new THREE.MeshStandardMaterial({ color: SKIN, roughness: 0.7, metalness: 0.05 });
@@ -391,13 +739,28 @@ export function makeRightArm(): RightArm {
   palm.position.set(0, 0, 0.01);
   hand.add(palm);
   const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.028, 3, 6), skinMat);
-  thumb.rotation.set(0.55, 0.15, 1.05);
-  thumb.position.set(0.02, 0.012, 0.008);
+  thumb.rotation.set(0.55, 0.15 * side, 1.05 * side);
+  thumb.position.set(0.02 * side, 0.012, 0.008);
   hand.add(thumb);
+  for (let i = 0; i < 4; i++) {
+    const f = new THREE.Mesh(new THREE.CapsuleGeometry(0.0065, 0.028, 2, 5), skinMat);
+    f.rotation.x = 1.15;
+    f.position.set((i - 1.5) * 0.011 * side, -0.004, 0.032);
+    hand.add(f);
+  }
   root.add(sleeve, forearm, hand);
   root.visible = false;
   illustrate(root);
   return { root, sleeve, forearm, hand };
+}
+
+/** First-person right arm: olive sleeve, forearm, skin hand. Parented to the camera. */
+export function makeRightArm(): RightArm {
+  return makeArm(1);
+}
+
+export function makeLeftArm(): RightArm {
+  return makeArm(-1);
 }
 
 function makeAmmoKit(root: THREE.Group, axisY: number, id: RifleId, steel: THREE.Material) {
@@ -552,6 +915,19 @@ export function rifleWrist(view: RifleView, boltK: number, out = _wrist) {
   return out.copy(_grip).lerp(_knob, follow);
 }
 
+export function poseAdsMask(view: RifleView, on: boolean) {
+  void view;
+  void on;
+}
+
+/** Palm on the left or right of the iron barrel. */
+export function adsWrist(view: RifleView, side: 1 | -1, out = _wrist) {
+  const grip = view.adsGrip;
+  if (!grip) return rifleWrist(view, 0, out);
+  const p = side < 0 ? grip.left : grip.right;
+  return cameraLocal(view.root, p.x, p.y, p.z, out);
+}
+
 export function knifeWrist(knife: THREE.Group, out = _wrist) {
   return cameraLocal(knife, 0, -0.09, 0.01, out);
 }
@@ -569,9 +945,10 @@ function boltFollow(k: number) {
 
 /** Two-bone IK so the palm sits at camera-local `wrist`. */
 export function poseArm(arm: RightArm, wrist: THREE.Vector3, roll = 0) {
+  const side = (arm.root.userData.armSide as number) || 1;
   _target.copy(wrist);
-  _shoulder.set(0.2, -0.34, -0.1);
-  _pole.set(0.36, -0.44, -0.24);
+  _shoulder.set(0.2 * side, -0.34, -0.1);
+  _pole.set(0.36 * side, -0.44, -0.24);
   const lenA = 0.2;
   const lenB = 0.18;
   _dir.subVectors(_target, _shoulder);

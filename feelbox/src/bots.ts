@@ -5,6 +5,7 @@ import {
   plantingTeam,
   pickupWire,
   plantWire,
+  inWirePickupReach,
   interruptPlant,
   slotById,
   watchingTeam,
@@ -23,7 +24,7 @@ export type Bot = {
   body: THREE.Mesh;
   head: THREE.Mesh;
   helm: THREE.Mesh;
-  rifle: THREE.Mesh;
+  rifle: THREE.Object3D;
   cloth: THREE.Mesh[];
   hits: THREE.Mesh[];
   hp: number;
@@ -37,9 +38,12 @@ export type Bot = {
   y: number;
   z: number;
   lastShot: number;
+  lastSeen: THREE.Vector3;
+  lastSeenUntil: number;
   flash: number;
   aim: boolean;
   lookPitch: number;
+  homeSite: "loft" | "well";
   site: "loft" | "well";
   style: number;
   strafe: number;
@@ -50,7 +54,15 @@ export type Bot = {
   stuckT: number;
   nades: NadeBag;
   stunUntil: number;
+  role: BotRole;
+  anchor: THREE.Vector3;
+  taskPath: THREE.Vector3[];
+  taskWp: number;
+  taskGoal: THREE.Vector3 | null;
+  routeGoal: THREE.Vector3;
 };
+
+export type BotRole = "route" | "escort" | "hold" | "investigate" | "recover" | "plant" | "cut";
 
 export type BotSkill = "easy" | "normal" | "hard";
 
@@ -139,9 +151,12 @@ function makeBot(scene: THREE.Scene, world: World, match: Match, slot: Slot): Bo
     y: spawn.y,
     z: spawn.z,
     lastShot: -10,
+    lastSeen: spawn.clone(),
+    lastSeenUntil: -1,
     flash: 0,
     aim: false,
     lookPitch: 0.04,
+    homeSite: site,
     site,
     style,
     strafe: (slot.id % 2 === 0 ? 1 : -1) * (0.7 + (slot.id % 3) * 0.15),
@@ -152,6 +167,12 @@ function makeBot(scene: THREE.Scene, world: World, match: Match, slot: Slot): Bo
     stuckT: 0,
     nades: fullNades(),
     stunUntil: 0,
+    role: "route",
+    anchor: spawn.clone(),
+    taskPath: [],
+    taskWp: 0,
+    taskGoal: null,
+    routeGoal: path[path.length - 1]?.clone() ?? spawn.clone(),
   };
 }
 
@@ -164,7 +185,17 @@ function pathFor(
   from?: THREE.Vector3,
 ): THREE.Vector3[] {
   const dest = world.sites.find((s) => s.id === site)!;
-  const goal = new THREE.Vector3(dest.x, dest.y, dest.z);
+  return pathForGoal(team, new THREE.Vector3(dest.x, dest.y, dest.z), world, seed, match, from);
+}
+
+function pathForGoal(
+  team: Team,
+  goal: THREE.Vector3,
+  world: World,
+  seed = 0,
+  match?: Match,
+  from?: THREE.Vector3,
+): THREE.Vector3[] {
   const isPlant = match ? team === plantingTeam(match) : team === "ember";
   const home = from ?? (isPlant ? world.plantSpawns[0]! : world.watchSpawns[0]!);
   const routes = world.waypoints.filter((r) => r.length >= 2);
@@ -243,6 +274,8 @@ export function updateBots(
   const aim = BOT_AIM[skill] ?? BOT_AIM.normal;
   let cutting = false;
 
+  assignTactics(bots, world, match, time);
+
   for (const b of bots) {
     if (b.hp <= 0) {
       if (!b.stayUp) b.root.rotation.x = Math.min(1.25, b.root.rotation.x + dt * 2.6);
@@ -272,15 +305,20 @@ export function updateBots(
     }
 
     if (match.wire.mode === "ground" && b.team === plant) {
-      const d = Math.hypot(b.x - match.wire.x, b.z - match.wire.z);
-      if (d < 1.2 && Math.abs(b.y - match.wire.y) < 1.8) pickupWire(match, b.id, b.team);
+      if (inWirePickupReach(b.x, b.y, b.z, match.wire.x, match.wire.y, match.wire.z)) {
+        pickupWire(match, b.id, b.team);
+      }
     }
 
     const enemy = nearestVisible(b, fighters, colliders, smokeBlocks);
+    if (enemy) {
+      b.lastSeen.set(enemy.x, enemy.y, enemy.z);
+      b.lastSeenUntil = time + 3.5;
+    }
     const enemyDist = enemy ? Math.hypot(enemy.x - b.x, enemy.z - b.z) : 99;
     const wirePos = wireAim(match, world, b);
-    const onCutDuty = match.wire.mode === "planted" && b.team === watch;
-    const onPlantDuty = match.wire.mode === "carried" && match.wire.carrierId === b.id;
+    const onCutDuty = b.role === "cut";
+    const onPlantDuty = b.role === "plant";
     const closeThreat = !!enemy && enemyDist < (onCutDuty || onPlantDuty ? 5.5 : 16);
     if (closeThreat) b.seeT += dt;
     else b.seeT = 0;
@@ -323,7 +361,7 @@ export function updateBots(
         cutting = true;
         b.yaw = dampAngle(b.yaw, b.yaw + Math.sin(time * 0.8 + b.id) * 0.2, dt);
       } else {
-        seek(b, wirePos, dt, colliders, time);
+        followRouteThenMove(b, wirePos, dt, colliders, time, world);
       }
     } else if (onPlantDuty) {
       if (inSite(world, b.site, b.x, b.z, b.y)) {
@@ -332,8 +370,10 @@ export function updateBots(
       } else {
         roam(b, dt, colliders, time, world);
       }
-    } else if (match.wire.mode === "ground" && b.team === plant) {
-      seek(b, new THREE.Vector3(match.wire.x, match.wire.y, match.wire.z), dt, colliders, time);
+    } else if (b.role === "recover") {
+      followRouteThenMove(b, wirePoint(match), dt, colliders, time, world);
+    } else if (b.role === "escort" || b.role === "hold" || b.role === "investigate") {
+      followRouteThenMove(b, b.anchor, dt, colliders, time, world);
     } else {
       b.lookPitch = 0.04;
       roam(b, dt, colliders, time, world);
@@ -357,6 +397,153 @@ export function updateBots(
 
   if (cutting) match.wire.cutHold += dt;
   return { cutting };
+}
+
+function assignTactics(bots: Bot[], world: World, match: Match, time: number) {
+  const living = bots.filter((b) => b.hp > 0 && slotById(match, b.id)?.alive);
+  const plant = plantingTeam(match);
+  const watch = watchingTeam(match);
+  for (const b of living) {
+    b.role = "route";
+    b.site = b.homeSite;
+    b.anchor.copy(approachAnchor(world, b.team, b.homeSite, b.id));
+  }
+
+  const setHomeSupport = (team: Team) => {
+    const teamBots = living.filter((b) => b.team === team).sort((a, b) => a.id - b.id);
+    const index = { loft: 0, well: 0 };
+    teamBots.forEach((b) => {
+      b.role = "hold";
+      b.anchor.copy(approachAnchor(world, team, b.homeSite, index[b.homeSite]++));
+    });
+  };
+
+  if (match.wire.mode === "planted") {
+    setHomeSupport(plant);
+    setHomeSupport(watch);
+    const cutters = living
+      .filter((b) => b.team === watch)
+      .sort((a, b) => distanceToWire(a, match) - distanceToWire(b, match) || a.id - b.id);
+    cutters.forEach((b, i) => {
+      b.role = i === 0 ? "cut" : "hold";
+      if (i === 0) b.anchor.copy(wirePoint(match));
+    });
+    syncTacticalRoutes(living, world, match);
+    return;
+  }
+
+  if (match.wire.mode === "ground") {
+    const recoverers = living
+      .filter((b) => b.team === plant)
+      .sort((a, b) => distanceToWire(a, match) - distanceToWire(b, match) || a.id - b.id);
+    const index = { loft: 0, well: 0 };
+    recoverers.forEach((b, i) => {
+      b.role = i === 0 ? "recover" : b.homeSite === recoverers[0]?.homeSite ? "escort" : "hold";
+      b.anchor.copy(i === 0 ? wirePoint(match) : approachAnchor(world, b.team, b.homeSite, index[b.homeSite]++));
+    });
+    setHomeSupport(watch);
+    assignResponder(living, plant, time);
+    assignResponder(living, watch, time);
+    syncTacticalRoutes(living, world, match);
+    return;
+  }
+
+  const carrier = living.find((b) => b.id === match.wire.carrierId);
+  if (carrier) {
+    carrier.site = plannedSite(match);
+    carrier.role = "plant";
+    carrier.anchor.copy(sitePoint(world, carrier.site));
+    const index = { loft: 0, well: 0 };
+    const planters = living.filter((b) => b.team === plant && b.id !== carrier.id).sort((a, b) => a.id - b.id);
+    planters.forEach((b) => {
+      b.role = b.homeSite === carrier.site ? "escort" : "hold";
+      const target = b.role === "escort" ? carrier.site : b.homeSite;
+      b.anchor.copy(approachAnchor(world, b.team, target, index[target]++));
+    });
+    setHomeSupport(watch);
+    assignResponder(living, plant, time);
+    assignResponder(living, watch, time);
+  }
+  syncTacticalRoutes(living, world, match);
+}
+
+/** One teammate may investigate a witnessed position; everyone else keeps their job. */
+function assignResponder(bots: Bot[], team: Team, time: number) {
+  const sighting = bots
+    .filter((b) => b.team === team && b.lastSeenUntil > time)
+    .sort((a, b) => b.lastSeenUntil - a.lastSeenUntil)[0];
+  if (!sighting) return;
+  const responder = bots
+    .filter((b) => b.team === team && b.role === "hold")
+    .sort((a, b) => Math.hypot(a.x - sighting.lastSeen.x, a.z - sighting.lastSeen.z) - Math.hypot(b.x - sighting.lastSeen.x, b.z - sighting.lastSeen.z) || a.id - b.id)[0];
+  if (!responder) return;
+  responder.role = "investigate";
+  responder.anchor.copy(sighting.lastSeen);
+}
+
+/** Alternate the committed plant site so the opening is not identical every round. */
+function plannedSite(match: Match): "loft" | "well" {
+  return (match.round + (match.swapped ? 1 : 0)) % 2 === 0 ? "well" : "loft";
+}
+
+function syncTacticalRoutes(bots: Bot[], world: World, match: Match) {
+  for (const b of bots) {
+    const goal = b.role === "plant" || b.role === "route" ? sitePoint(world, b.site) : b.anchor;
+    if (b.routeGoal.distanceToSquared(goal) < 0.8 * 0.8) continue;
+    b.routeGoal.copy(goal);
+    b.path = pathForGoal(b.team, goal, world, b.id + match.round * 3, match, new THREE.Vector3(b.x, b.y, b.z));
+    b.wp = Math.min(1, b.path.length - 1);
+    b.pauseUntil = 0;
+    b.stuckT = 0;
+  }
+}
+
+function distanceToWire(b: Bot, match: Match) {
+  return Math.hypot(b.x - match.wire.x, b.z - match.wire.z) + Math.abs(b.y - match.wire.y) * 2;
+}
+
+function wirePoint(match: Match) {
+  return new THREE.Vector3(match.wire.x, match.wire.y, match.wire.z);
+}
+
+function sitePoint(world: World, site: "loft" | "well") {
+  const s = world.sites.find((candidate) => candidate.id === site)!;
+  return new THREE.Vector3(s.x, s.y, s.z);
+}
+
+function siteAnchor(world: World, site: "loft" | "well", index: number) {
+  const s = world.sites.find((candidate) => candidate.id === site)!;
+  const radius = Math.max(1.2, Math.min(3.2, s.r * 0.72));
+  const a = index * 2.399963229728653;
+  const candidate = new THREE.Vector3(s.x + Math.cos(a) * radius, s.y, s.z + Math.sin(a) * radius);
+  return openPoint(world.colliders, candidate) ?? sitePoint(world, site);
+}
+
+/**
+ * Routes carry the only map-wide tactical metadata we have. Holding at their
+ * last external point keeps bots on separate approaches instead of in a pad.
+ */
+function approachAnchor(world: World, team: Team, site: "loft" | "well", index: number) {
+  const goal = sitePoint(world, site);
+  const spawns = team === "ember" ? world.plantSpawns : world.watchSpawns;
+  const candidates: THREE.Vector3[] = [];
+  for (const route of world.waypoints) {
+    if (route.length < 2) continue;
+    const start = route[0]!;
+    const spawnD = Math.min(...spawns.map((spawn) => Math.hypot(start.x - spawn.x, start.z - spawn.z)));
+    const end = route[route.length - 1]!;
+    if (spawnD > 18 || Math.hypot(end.x - goal.x, end.z - goal.z) > 18) continue;
+    for (let i = route.length - 1; i >= 0; i--) {
+      const point = route[i]!;
+      if (Math.hypot(point.x - goal.x, point.z - goal.z) > Math.max(2.2, world.sites.find((s) => s.id === site)!.r + 0.8)) {
+        candidates.push(point);
+        break;
+      }
+    }
+  }
+  candidates.sort((a, b) => Math.hypot(a.x - goal.x, a.z - goal.z) - Math.hypot(b.x - goal.x, b.z - goal.z));
+  const point = candidates[index % candidates.length];
+  return point ? openPoint(world.colliders, point) ?? snapWalk(world.colliders, point, world.bounds) ?? siteAnchor(world, site, index) : siteAnchor(world, site, index);
 }
 
 function wireAim(match: Match, world: World, b: Bot) {
@@ -422,6 +609,37 @@ function seek(b: Bot, target: THREE.Vector3, dt: number, colliders: Aabb[], time
   const want = Math.atan2(-(target.x - b.x), -(target.z - b.z));
   b.yaw = dampAngle(b.yaw, want, dt * 5);
   slideToward(b, target.x, target.z, dt, colliders, time);
+}
+
+/** Follow a cached path for changing tactical goals; never make objective work rely on local steering alone. */
+function moveTo(b: Bot, goal: THREE.Vector3, dt: number, colliders: Aabb[], time: number, world: World) {
+  if (!b.taskGoal || b.taskGoal.distanceToSquared(goal) > 1.2 * 1.2) {
+    b.taskGoal = goal.clone();
+    b.taskPath = walkPath(colliders, world.bounds, new THREE.Vector3(b.x, b.y, b.z), goal) ?? [goal.clone()];
+    b.taskWp = b.taskPath.length > 1 ? 1 : 0;
+  }
+  while (b.taskWp < b.taskPath.length - 1) {
+    const waypoint = b.taskPath[b.taskWp]!;
+    if (Math.hypot(waypoint.x - b.x, waypoint.z - b.z) >= 0.6) break;
+    b.taskWp += 1;
+  }
+  const target = b.taskPath[b.taskWp] ?? goal;
+  if (Math.hypot(target.x - b.x, target.z - b.z) < 0.45 && Math.abs(target.y - b.y) < 1.7) return;
+  if (b.stuckT > 0.65) {
+    b.taskGoal = null;
+    b.taskPath = [];
+    b.taskWp = 0;
+  }
+  seek(b, target, dt, colliders, time);
+}
+
+function followRouteThenMove(b: Bot, goal: THREE.Vector3, dt: number, colliders: Aabb[], time: number, world: World) {
+  const end = b.path[b.path.length - 1] ?? goal;
+  if (Math.hypot(end.x - b.x, end.z - b.z) > 0.9) {
+    roam(b, dt, colliders, time, world);
+    return;
+  }
+  moveTo(b, goal, dt, colliders, time, world);
 }
 
 function roam(b: Bot, dt: number, colliders: Aabb[], time: number, world: World) {
@@ -555,6 +773,14 @@ export function resetBots(bots: Bot[], world: World, match: Match) {
     b.seeT = 0;
     b.stuckT = 0;
     b.stunUntil = 0;
+    b.role = "route";
+    b.anchor.copy(spawn);
+    b.taskPath = [];
+    b.taskWp = 0;
+    b.taskGoal = null;
+    b.routeGoal.copy(b.path[b.path.length - 1] ?? spawn);
+    b.lastSeen.copy(spawn);
+    b.lastSeenUntil = -1;
     setPawnCloth(b.cloth, teamCloth(b.team));
     b.nades = fullNades();
   }

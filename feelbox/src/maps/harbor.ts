@@ -465,6 +465,13 @@ export const HARBOR_SPEC: LayoutSpec = {
       "z": -15.25,
       "w": 8.82,
       "d": 9.82,
+      "y": 0.16
+    },
+    {
+      "x": 2.75,
+      "z": -15.25,
+      "w": 8.82,
+      "d": 9.82,
       "y": 2.88,
       "holes": [
         {
@@ -1629,20 +1636,33 @@ export const HARBOR_SPEC: LayoutSpec = {
       "width": 2.2
     }
   ],
+  "areas": [
+    {
+      "x": 2.75,
+      "z": -15.25,
+      "w": 8.5,
+      "d": 9.5,
+      "name": "Police"
+    }
+  ],
   "sites": [
     {
       "id": "loft",
       "call": "A",
       "name": "Slip",
       "x": 5.5,
-      "z": -5
+      "z": -5,
+      "w": 6,
+      "d": 6
     },
     {
       "id": "well",
       "call": "B",
       "name": "Shed",
       "x": -7,
-      "z": 12
+      "z": 12,
+      "w": 6,
+      "d": 6
     }
   ],
   "plantSpawns": [
