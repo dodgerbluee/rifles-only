@@ -4,6 +4,7 @@
  */
 import { DEFAULT_LOOK, packLook } from "./look";
 import type { LayoutSpec } from "./maps/layout";
+import { RTT_MS, RTT_WAIT_MS, pushRtt } from "./netFeel";
 import { shouldSendInput, unpackSnap, type PackedSnap } from "./netWire";
 
 export type NetRole = "host" | "client" | "offline";
@@ -11,7 +12,7 @@ export type NetRole = "host" | "client" | "offline";
 export type Team = "ember" | "stone";
 export type Phase = "freeze" | "live" | "planted" | "settle" | "bestplay" | "ending" | "matchover";
 export type SiteId = "ice" | "slip";
-export type Weapon = "kar" | "karscope" | "mosin" | "rifle" | "knife" | "smoke" | "frag" | "stun" | "flash";
+export type Weapon = "kar" | "kar2" | "karscope" | "mosin" | "rifle" | "knife" | "smoke" | "frag" | "stun" | "flash";
 
 export type PlayerInput = {
   keys: string[];
@@ -28,6 +29,9 @@ export type PlayerInput = {
   mx: number;
   my: number;
   ping?: number;
+  /** 0 idle, 0–1 toss so killcam can replay the throw. */
+  throw?: number;
+  throwDrop?: boolean;
 };
 
 export type Pawn = {
@@ -60,6 +64,8 @@ export type Pawn = {
   look?: string;
   /** Admin-only identity. Do not show in killfeed. */
   playerKey?: string;
+  throw?: number;
+  throwDrop?: boolean;
 };
 
 /** Admin cow: flaming, no weapons, then explode. */
@@ -136,7 +142,7 @@ const HEAD_ICON = svg(
     `<circle cx="12.6" cy="9.2" r="0.7" fill="currentColor"/>`,
 );
 
-export function killWayIcons(way?: KillWay, head = false, _rifle?: "kar" | "karscope" | "mosin") {
+export function killWayIcons(way?: KillWay, head = false, _rifle?: "kar" | "kar2" | "karscope" | "mosin") {
   const parts: string[] = [];
   if (way === "aimed") parts.push(ICONS.aimed);
   else if (way === "noscope" && !head) parts.push(ICONS.noscope);
@@ -156,12 +162,13 @@ export type KillFeedItem = {
   victimTeam?: Team;
   way?: KillWay;
   head?: boolean;
-  rifle?: "kar" | "karscope" | "mosin";
+  rifle?: "kar" | "kar2" | "karscope" | "mosin";
 };
 
 /** Occasional client → host actions (join seat, throw smoke, plant/cut). */
 export type ClientEvent =
   | { kind: "joinTeam"; team: Team; name: string; skin?: "rifle" | "field" | "unit" | "frame"; look?: string; playerKey?: string }
+  | { kind: "spectate" }
   | {
       kind: "throwSmoke";
       ox: number;
@@ -264,27 +271,8 @@ export function playWsUrl(): string {
   return `${proto}//${location.host}/play/ws`;
 }
 
-export type ListedServer = {
-  id: string;
-  name: string;
-  map: string;
-  mapTitle: string;
-  phase: string;
-  players: number;
-  max: number;
-  online: boolean;
-};
-
-export async function fetchServers(): Promise<ListedServer[]> {
-  try {
-    const res = await fetch("/api/servers");
-    if (!res.ok) return [];
-    const data = (await res.json()) as unknown;
-    return Array.isArray(data) ? (data as ListedServer[]) : [];
-  } catch {
-    return [];
-  }
-}
+export type { ListedServer } from "./servers";
+export { fetchServers } from "./servers";
 
 let helloName = "Rifle";
 let helloSkin: "rifle" | "field" | "unit" | "frame" = "rifle";
@@ -314,6 +302,9 @@ export function connectNet(url?: string): NetHandle {
   let tries = 0;
   let reconnectTimer = 0;
   let rttTimer = 0;
+  let rttAwaiting = false;
+  let rttSentAt = 0;
+  const rttSamples: number[] = [];
   let lastInput: PlayerInput | null = null;
   let lastInputAt = 0;
   let lastUnpacked: Snapshot | null = null;
@@ -472,7 +463,8 @@ export function connectNet(url?: string): NetHandle {
     }
     if (msg.type === "rtt") {
       const t = Number(msg.t);
-      if (Number.isFinite(t)) handle.pingMs = Math.max(0, performance.now() - t);
+      rttAwaiting = false;
+      if (Number.isFinite(t)) handle.pingMs = pushRtt(rttSamples, performance.now() - t);
       return;
     }
     if (msg.type === "rejected") {
@@ -555,11 +547,15 @@ export function connectNet(url?: string): NetHandle {
       return;
     }
     ws.addEventListener("open", () => {
+      sendRtt();
       rawSend({ type: "hello", name: helloName, skin: helloSkin, look: helloLook, playerKey: helloKey });
     });
     ws.addEventListener("message", onMessage);
     ws.addEventListener("close", () => {
       ws = null;
+      rttAwaiting = false;
+      rttSamples.length = 0;
+      handle.pingMs = 0;
       if (dead) return;
       const wasClient = handle.role === "client";
       handle.role = "offline";
@@ -584,10 +580,16 @@ export function connectNet(url?: string): NetHandle {
     reconnectTimer = window.setTimeout(open, wait);
   }
 
-  rttTimer = window.setInterval(() => {
-    if (handle.role !== "client") return;
-    rawSend({ type: "rtt", t: performance.now() });
-  }, 2000);
+  function sendRtt() {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const now = performance.now();
+    if (rttAwaiting && now - rttSentAt < RTT_WAIT_MS) return;
+    rttAwaiting = true;
+    rttSentAt = now;
+    rawSend({ type: "rtt", t: now });
+  }
+
+  rttTimer = window.setInterval(sendRtt, RTT_MS);
 
   open();
   return handle;

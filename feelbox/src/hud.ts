@@ -1,8 +1,9 @@
 import type { World } from "./world";
-import { actorTag, displayName, formatTime, plantedTag, plantingTeam, waitingForPlayers, type Match } from "./match";
+import { siteCentroid, siteOutlineEdges, sitePads } from "./world";
+import { actorTag, displayName, formatTime, plantedTag, plantingTeam, podiumSide, podiumWho, waitingForPlayers, type Match, type Team } from "./match";
 import { radarHeading, worldToRadar } from "./radar";
 import { tuning } from "./tuning";
-import { holdScoreboard, kd, line, topThree } from "./stats";
+import { holdScoreboard, kd, line, podiumStat, topThree } from "./stats";
 import { currentCrosshair, paintCrosshair } from "./crosshair";
 import { prefs } from "./prefs";
 
@@ -88,20 +89,25 @@ export function showDeath(opts: {
   place: string;
   spawnName: string;
   remain: number;
+  killcam?: boolean;
 }) {
   deathEl.classList.add("on");
   deathEl.classList.remove("dim");
   document.body.classList.add("dead");
   deathBy.textContent = opts.killer.startsWith("by ") ? opts.killer : `by ${opts.killer}`;
   deathAt.textContent = `Went down at ${opts.place}`;
+  if (opts.killcam) {
+    deathCount.textContent = "Killcam";
+    deathWhere.textContent = "E skip · E again take over a bot";
+    return;
+  }
   const secs = Math.max(0, Math.ceil(opts.remain));
   deathCount.textContent =
     opts.remain < 0 ? "Out this round" : secs <= 0 ? "Deploying now" : `Deploying in ${secs}`;
   deathWhere.textContent =
     opts.remain < 0
-      ? "Click next teammate · E take over a bot"
+      ? "LMB spectate · RMB free look · E take over a bot"
       : `${opts.spawnName} · full health · 5 rounds · 2 smokes`;
-  if (opts.remain < 0) window.setTimeout(() => deathEl.classList.add("dim"), 2400);
 }
 
 export function hideDeath() {
@@ -109,6 +115,11 @@ export function hideDeath() {
   deathEl.classList.remove("dim");
   document.body.classList.remove("dead");
   specEl.classList.remove("on");
+}
+
+export function hideDeathOverlay() {
+  deathEl.classList.remove("on");
+  deathEl.classList.remove("dim");
 }
 
 export function setRoundResult(text: string | null, win = false) {
@@ -155,7 +166,7 @@ export function updateHud(opts: {
   nadeKind?: "smoke" | "frag" | "stun" | "flash";
   clouds: { x: number; z: number; radius: number; opacity: number }[];
   air?: { x: number; z: number }[];
-  weapon?: "rifle" | "kar" | "karscope" | "mosin" | "knife" | "smoke" | "frag" | "stun" | "flash";
+  weapon?: "rifle" | "kar" | "kar2" | "karscope" | "mosin" | "knife" | "smoke" | "frag" | "stun" | "flash";
   rifleName?: string;
   loadoutKeys?: string;
   spread?: number;
@@ -241,6 +252,15 @@ function drawMinimap(
   for (const b of world.colliders) {
     const tall = b.max.y - b.min.y > 0.35;
     if (!tall && b.walk) continue;
+    if (b.ramp) {
+      const a = to(b.min.x, b.max.z);
+      const c = to(b.max.x, b.min.z);
+      const x = Math.min(a.x, c.x);
+      const y = Math.min(a.y, c.y);
+      mapCtx.fillStyle = "#6a5a48";
+      mapCtx.fillRect(x, y, Math.max(1.2, Math.abs(c.x - a.x)), Math.max(1.2, Math.abs(c.y - a.y)));
+      continue;
+    }
     const a = to(b.min.x, b.max.z);
     const c = to(b.max.x, b.min.z);
     const x = Math.min(a.x, c.x);
@@ -251,17 +271,22 @@ function drawMinimap(
     mapCtx.fillRect(x, y, Math.max(1.2, w), Math.max(1.2, h));
   }
 
-  mapCtx.font = "bold 11px ui-sans-serif, system-ui";
+  mapCtx.font = "bold 14px ui-sans-serif, system-ui";
   mapCtx.textAlign = "center";
   mapCtx.textBaseline = "middle";
   for (const site of world.sites) {
-    const p = to(site.x, site.z);
-    mapCtx.fillStyle = "rgba(20,18,12,0.7)";
-    mapCtx.fillRect(p.x - 8, p.y - 8, 16, 16);
-    mapCtx.strokeStyle = "#e8d9a8";
-    mapCtx.lineWidth = 1.2;
-    mapCtx.strokeRect(p.x - 8, p.y - 8, 16, 16);
-    mapCtx.fillStyle = "#e8d9a8";
+    const pads = sitePads(site);
+    mapCtx.fillStyle = "rgba(212, 180, 90, 0.7)";
+    for (const e of siteOutlineEdges(pads)) {
+      const a = to(e.x - e.sx / 2, e.z + e.sz / 2);
+      const c = to(e.x + e.sx / 2, e.z - e.sz / 2);
+      const x = Math.min(a.x, c.x);
+      const y = Math.min(a.y, c.y);
+      mapCtx.fillRect(x, y, Math.max(1.2, Math.abs(c.x - a.x)), Math.max(1.2, Math.abs(c.y - a.y)));
+    }
+    const mid = siteCentroid(pads);
+    const p = to(mid.x, mid.z);
+    mapCtx.fillStyle = "#efe2b4";
     mapCtx.fillText(site.call, p.x, p.y + 0.5);
   }
 
@@ -405,6 +430,11 @@ export function renderScoreboard(
   m: Match,
   youId: number,
   pingOf: (id: number) => number | null,
+  extra: {
+    board?: Map<string, { kd: number }>;
+    youKey?: string;
+    vs?: (key: string) => { wins: number; losses: number } | null;
+  } = {},
 ) {
   const ember = document.querySelector("#board-ember")!;
   const stone = document.querySelector("#board-stone")!;
@@ -441,49 +471,61 @@ export function renderScoreboard(
     const you = s.id === youId;
     el.className = `board-row${you ? " you" : ""}${s.alive ? "" : " down"}`;
     const ping = pingOf(s.id);
-    const tags = s.alive ? "" : '<em class="board-dead">Down</em>';
+    const tags = `${you ? '<em class="board-you">You</em>' : ""}${s.alive ? "" : '<em class="board-dead">Down</em>'}`;
     const pingCls = ping == null ? "" : ping > 110 ? " ping-bad" : ping > 70 ? " ping-ok" : " ping-good";
-    el.innerHTML = `<span class="board-name"><i class="board-pip"></i><span class="board-who">${actorTag(s.name, s.occupant)}</span>${tags}</span><span>${l.kills}</span><span>${l.assists}</span><span>${l.deaths}</span><span>${kd(l)}</span><span class="board-ping${pingCls}">${ping == null ? "—" : Math.round(ping)}</span>`;
+    const career = s.playerKey ? extra.board?.get(s.playerKey) : null;
+    const careerBit = career ? `<em class="board-career">${career.kd.toFixed(2)}</em>` : "";
+    const h2h =
+      extra.youKey && s.playerKey && s.playerKey !== extra.youKey ? extra.vs?.(s.playerKey) : null;
+    const h2hBit = h2h ? `<em class="board-h2h">${h2h.wins}–${h2h.losses}</em>` : "";
+    el.innerHTML = `<span class="board-name"><i class="board-pip"></i><span class="board-who">${actorTag(s.name, s.occupant)}</span>${careerBit}${h2hBit}${tags}</span><span>${l.kills}</span><span>${l.assists}</span><span>${l.deaths}</span><span>${kd(l)}</span><span class="board-ping${pingCls}">${ping == null ? "—" : Math.round(ping)}</span>`;
     return el;
   };
   for (const s of emberSlots.sort(rank)) ember.append(row(s));
   for (const s of stoneSlots.sort(rank)) stone.append(row(s));
 }
 
-export function showPodium(
-  m: Match,
-  ranked?: { id: number; name: string; kills: number; assists: number; deaths: number }[],
-) {
+export type PodiumEntry = {
+  id: number;
+  name: string;
+  kills: number;
+  assists: number;
+  deaths: number;
+  team?: Team;
+  occupant?: string | null;
+};
+
+export function showPodium(m: Match, ranked?: PodiumEntry[], youId?: number) {
   const root = document.querySelector<HTMLElement>("#podium")!;
   document.body.classList.add("podium");
-  const first = document.querySelector<HTMLElement>("#podium-first")!;
-  first.classList.remove("on");
+  const kicker = document.querySelector("#podium-kicker");
+  if (kicker) kicker.textContent = `${m.mapTitle || "Wharf"} is decided`;
   const list =
     ranked && ranked.length
       ? ranked
-      : topThree(m.slots.map((s) => ({ id: s.id, name: s.name })));
+      : topThree(m.slots.map((s) => ({ id: s.id, name: s.name, team: s.team, occupant: s.occupant })));
   const fill = (el: HTMLElement | null, p?: (typeof list)[0], place = "") => {
     if (!el) return;
-    el.querySelector(".who")!.textContent = p?.name ?? "—";
-    el.querySelector(".stat")!.textContent = p ? `${p.kills} / ${p.assists} / ${p.deaths}` : "";
+    const you = p != null && youId != null && p.id === youId;
+    el.classList.toggle("you", you);
+    el.classList.toggle("ember", p?.team === "ember");
+    el.classList.toggle("stone", p?.team === "stone");
+    el.classList.toggle("empty", !p);
+    el.querySelector(".who")!.textContent = podiumWho(p?.name, p?.occupant);
+    const side = el.querySelector(".side");
+    if (side) side.textContent = podiumSide(p?.team);
+    el.querySelector(".stat")!.textContent = podiumStat(p);
     const tag = el.querySelector(".place");
     if (tag && place) tag.textContent = place;
   };
   fill(document.querySelector("#pod-1"), list[0], "1");
   fill(document.querySelector("#pod-2"), list[1], "2");
   fill(document.querySelector("#pod-3"), list[2], "3");
-  const gold = list[0];
-  document.querySelector("#podium-name")!.textContent = gold?.name ?? "—";
-  document.querySelector("#podium-line")!.textContent = gold
-    ? `${gold.kills} kills · ${gold.assists} assists · ${gold.deaths} deaths · ${kd(gold)} K/D`
-    : "";
-  window.setTimeout(() => first.classList.add("on"), 1600);
   return root;
 }
 
 export function hidePodium() {
   document.body.classList.remove("podium");
-  document.querySelector("#podium-first")?.classList.remove("on");
 }
 
 export function paintNetMeter(opts: { ping: number; hz: number; kbps: number } | null) {

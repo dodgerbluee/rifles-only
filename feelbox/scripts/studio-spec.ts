@@ -2,7 +2,7 @@
  * Studio stamps must round-trip through compileLayout.
  */
 import * as THREE from "three";
-import { compileLayout, COVER_SIZE, DECK_H, layoutPlaceName, punchRects, priorWallGaps, resolveWalkDecks, STOREY } from "../src/maps/layout.ts";
+import { compileLayout, COVER_SIZE, DECK_H, layoutPlaceName, punchRects, priorWallGaps, rampHigh, rampLow, resolveWalkDecks, STOREY } from "../src/maps/layout.ts";
 import { T } from "../src/maps/kit.ts";
 import {
   blankSpec,
@@ -29,20 +29,33 @@ import {
   setBuildingStoreys,
   pickStudioHit,
   resizeItem,
+  rotateBuilding,
+  rotateRamp,
+  setRampLow,
+  bumpRampLow,
+  studioRampIndex,
   setLotHandle,
   itemsInRect,
   defaultOrbit,
   GRID,
+  SITE_MIN,
+  SITE_ZONE,
   panDrag,
   toolFromCode,
   walkKeepsTool,
   callName,
   isRectTool,
   setAreaName,
+  setBuildingRoof,
+  setPartitionStoreys,
+  pickWorld,
+  aimGround,
 } from "../src/maps/studio.ts";
 import { addVersion, emptyLibrary, revertVersion, seedCatalog, writeActive } from "../src/maps/studio-lib.ts";
 import { SIDING_SPEC } from "../src/maps/siding.ts";
 import { HARBOR_SPEC } from "../src/maps/harbor.ts";
+import { LAYOUT_SPECS } from "../src/maps/index.ts";
+import { groundHeight, inSite, sitePads } from "../src/world.ts";
 
 let failed = 0;
 function check(name: string, ok: boolean, extra = "") {
@@ -65,6 +78,12 @@ check("overlapping floor leftover stays outside", deckCovers(overFloor, 7, 0));
 check("overlapping floor is punched off the wall band", !deckCovers(overFloor, 6, 0));
 const throughFloor = resolveWalkDecks([{ x: 0, z: 0, w: 8, d: 8, y: DECK_H }], [house12]);
 check("ground floor does not run through a house", throughFloor.length === 0);
+const emptyPolice = { x: 0, z: 0, w: 8, d: 10, floors: 2, interior: "empty" as const };
+const painted2F = resolveWalkDecks([{ x: 0, z: 0, w: 8 + T, d: 10 + T, y: STOREY }], [emptyPolice]);
+check("hollow house keeps a painted 2F floor", deckCovers(painted2F, 0, 0));
+check("hollow house 2F is inset off the walls", !deckCovers(painted2F, 4.1, 0));
+const paintedGround = resolveWalkDecks([{ x: 0, z: 0, w: 8 + T, d: 10 + T, y: DECK_H }], [emptyPolice]);
+check("hollow house keeps a painted ground floor", deckCovers(paintedGround, 0, 0));
 const abut = { x: 4, z: 0, w: 4, d: 4 };
 const shared = priorWallGaps({ x: 0, z: 0, w: 4, d: 4, h: STOREY }, "e", [abut], 0, STOREY);
 check("shared building face is a wall gap", shared.some((g) => g.w > 3.5));
@@ -88,7 +107,16 @@ check("little crate sits on a cell center", little?.x === 4.25 && little?.z === 
 check("jump crate stamped", spec.cover?.some((c) => c.kind === "jumpCrate" && c.x === 6 && c.z === 4) === true);
 check("full crate stamped", spec.cover?.some((c) => c.kind === "fullCrate" && c.x === 8 && c.z === 4) === true);
 check("climb faces -z when looking north", spec.climbs?.[0]?.dir === "-z");
-check("site A snapped to a cell", spec.sites.find((s) => s.id === "loft")?.x === -10.25);
+const clickLoft = spec.sites.find((s) => s.id === "loft");
+const clickPads = clickLoft ? sitePads(clickLoft) : [];
+check(
+  "site A snapped to a cell",
+  clickPads.some((p) => Math.abs(p.x - -10.25) < 0.02 && Math.abs(p.z - 10.25) < 0.02 && Math.abs(p.w - GRID) < 0.02),
+);
+check(
+  "click A adds a cell and keeps the starter pad",
+  clickPads.length >= 2 && clickPads.some((p) => Math.abs(p.w - SITE_ZONE) < 0.02 && Math.abs(p.d - SITE_ZONE) < 0.02),
+);
 
 spec = place(blankSpec(), "building", 0, 0, { bw: 12, bd: 10 });
 spec = place(spec, "crate", 4.1, 4.1);
@@ -221,7 +249,89 @@ check("building beats the area under the cursor", pickItem(nest, 0, 0)?.kind ===
 check("rename area", setAreaName(calls, 1, "Connector").areas?.[1]?.name === "Connector");
 const draggedCall = placeBuildingRect(blankSpec(), -4, -4, 4, 4, "area", 0, 0, "Banana");
 check("dragged call keeps its name", draggedCall.areas?.[0]?.name === "Banana" && (draggedCall.areas?.[0]?.w ?? 0) >= 8);
+check("A site is a drag rect", isRectTool("siteA") && isRectTool("siteB"));
+let oneA = blankSpec();
+oneA = { ...oneA, sites: oneA.sites.filter((s) => s.id !== "loft") };
+const draggedSite = placeBuildingRect(oneA, -4, -3, 4, 3, "siteA", 0);
+const loft = draggedSite.sites.find((s) => s.id === "loft");
+check("dragged A keeps the painted pad", (loft?.w ?? 0) >= 8 && (loft?.d ?? 0) >= 6, `w=${loft?.w} d=${loft?.d}`);
+const siteItem = { kind: "site" as const, i: draggedSite.sites.findIndex((s) => s.id === "loft") };
+const grownSite = resizeItem(draggedSite, siteItem, "e", (loft?.x ?? 0) + (loft?.w ?? 0) / 2 + 2, loft?.z ?? 0);
+check("knobs grow the A pad", (grownSite.sites.find((s) => s.id === "loft")?.w ?? 0) > (loft?.w ?? 0));
+const siteWorld = compileLayout(new THREE.Scene(), draggedSite);
+check("painted pad is plantable inside", inSite(siteWorld, "loft", 3.5, 2, 0));
+check("outside the pad is not plantable", !inSite(siteWorld, "loft", 8, 0, 0));
+const added = place(blankSpec(), "siteA", 0, 0);
+const addedWorld = compileLayout(new THREE.Scene(), added);
+check("click A adds a plantable cell", inSite(addedWorld, "loft", 0.25, 0.25, 0));
+check("click A keeps the starter pad plantable", inSite(addedWorld, "loft", -14, 8, 0));
+check("click A is at least SITE_MIN", sitePads(added.sites.find((s) => s.id === "loft")!).some((p) => p.w >= SITE_MIN && p.d >= SITE_MIN));
+
+let el = blankSpec();
+el = { ...el, sites: el.sites.filter((s) => s.id !== "loft") };
+el = placeBuildingRect(el, -3, -1, 3, 1, "siteA", 0);
+el = placeBuildingRect(el, -3, -1, -1, 5, "siteA", 0);
+const ellPads = sitePads(el.sites.find((s) => s.id === "loft")!);
+check("L site is more than one rect", ellPads.length >= 2, `pads=${ellPads.length}`);
+const ellWorld = compileLayout(new THREE.Scene(), el);
+check("L bar is plantable", inSite(ellWorld, "loft", 0, 0, 0));
+check("L stem is plantable", inSite(ellWorld, "loft", -2, 4, 0));
+check("L notch is not plantable", !inSite(ellWorld, "loft", 2, 2, 0));
+
+let punched = { ...blankSpec(), sites: blankSpec().sites.filter((s) => s.id !== "loft") };
+punched = place(punched, "siteA", 0, 0);
+punched = eraseNear(punched, 0, 0);
+check("erase punches the last site cell away", !punched.sites.some((s) => s.id === "loft"));
+check("site ghost is one grid square", ghostSize("siteA", GRID, GRID).join() === `${GRID},0.12,${GRID}`);
 check("harbor theme is dust", HARBOR_SPEC.theme === "dust");
+check("ramp lives on build", paletteOf("ramp") === "build" && toolFromCode("KeyG") === "ramp");
+check("ramp is a drag rect", isRectTool("ramp"));
+const rotHouse = place(blankSpec(), "building", 0, 0, { bw: 12, bd: 6 });
+rotHouse.buildings![0]!.doors = [{ wall: "n", at: 2 }];
+const spun = rotateBuilding(rotHouse, 0, 1);
+check("rotate 90 swaps building footprint", spun.buildings?.[0]?.w === 6 && spun.buildings?.[0]?.d === 12);
+check("rotate 90 walks the door to east", spun.buildings?.[0]?.doors?.[0]?.wall === "e");
+check("rotate 90 flips door offset onto the new wall", spun.buildings?.[0]?.doors?.[0]?.at === -2);
+const spun2 = rotateBuilding(rotHouse, 0, 2);
+check("rotate 180 keeps footprint", spun2.buildings?.[0]?.w === 12 && spun2.buildings?.[0]?.d === 6);
+check("rotate 180 puts the door on south", spun2.buildings?.[0]?.doors?.[0]?.wall === "s");
+const rampDrag = placeBuildingRect(blankSpec(), -4, -1, 4, 1, "ramp", 0);
+const rp = rampDrag.ramps?.[0];
+check("dragged ramp points uphill to the last corner", rp?.dir === "e" && (rp?.w ?? 0) >= 8, `dir=${rp?.dir} w=${rp?.w}`);
+const rampWorld = compileLayout(new THREE.Scene(), rampDrag);
+let walkY = 0;
+for (let x = -3.5; x <= 3.5; x += 0.4) walkY = groundHeight(rampWorld.colliders, x, 0, 0.3, walkY);
+check("walking the ramp climbs a storey", walkY > 2.2, `y=${walkY}`);
+check("ramp low end is the lot", rampLow(rp!) < 0.05);
+check("ramp high end is a storey", rampHigh(rp!) > 2.2);
+const northRamp = placeBuildingRect(blankSpec(), -1, -4, 1, 4, "ramp", 0);
+check("drag north last-corner is uphill north", northRamp.ramps?.[0]?.dir === "n");
+const northWorld = compileLayout(new THREE.Scene(), northRamp);
+let northY = 0;
+for (let z = -3.5; z <= 3.5; z += 0.4) northY = groundHeight(northWorld.colliders, 0, z, 0.3, northY);
+check("walking north up the ramp climbs", northY > 2.2, `y=${northY}`);
+const spunRamp = rotateRamp(rampDrag, 0, 1);
+check("rotate ramp swaps footprint", spunRamp.ramps?.[0]?.w === rp!.d && spunRamp.ramps?.[0]?.d === rp!.w);
+check("rotate ramp walks uphill clockwise", spunRamp.ramps?.[0]?.dir === "s");
+let dip = placeBuildingRect(blankSpec(), -4, -1, 4, 1, "ramp", 0);
+dip = setRampLow(dip, 0, -2);
+const dipWorld = compileLayout(new THREE.Scene(), dip);
+let dipY = -2;
+for (let x = -3.5; x <= 3.5; x += 0.4) dipY = groundHeight(dipWorld.colliders, x, 0, 0.3, dipY);
+check("sunken mid still walks up", dipY > 0.5, `y=${dipY}`);
+check("sunken low end is below the lot", groundHeight(dipWorld.colliders, -3.5, 0, 0.3, -2) < -1.4);
+check(
+  "ramp tool edits the last ramp without a grab",
+  studioRampIndex([], dip, "ramp") === 0 && bumpRampLow(dip, studioRampIndex([], dip, "ramp"), -0.5).ramps?.[0]?.y0 === -2.5,
+);
+const raisedRamp = setRampLow(placeBuildingRect(blankSpec(), -4, -1, 4, 1, "ramp", 0), 0, 3);
+const raisedWorld = compileLayout(new THREE.Scene(), raisedRamp);
+check(
+  "raised ramp leaves the lot dirt",
+  raisedWorld.colliders.some(
+    (c) => c.walk && !c.ramp && c.max.y < 0.2 && c.min.x < 0 && c.max.x > 0 && c.min.z < 0 && c.max.z > 0,
+  ),
+);
 
 let floored = blankSpec();
 floored = place(floored, "building", 0, 0, { bw: 16, bd: 14 });
@@ -478,14 +588,129 @@ check("interior wall is not on the roof", (inner?.y ?? 9) < surfaceAt(inside, 0,
 check("interior wall is not snapped to an outer face", Math.abs(inner?.z ?? 9) < 1);
 check("interiorYAt is ground inside a 1F house", interiorYAt(inside, 0, 0) === 0);
 
-const catalog = seedCatalog(emptyLibrary(blankSpec()), [HARBOR_SPEC, SIDING_SPEC]);
-check("siding is in the studio catalog", catalog.docs.some((d) => d.id === "siding"));
-check("harbor is in the studio catalog", catalog.docs.some((d) => d.id === "harbor"));
+let roofed = place(blankSpec(), "building", 0, 0, { bw: 12, bd: 10 });
+const roofY = surfaceAt(roofed, 0, 0);
+roofed = place(roofed, "crate", 0, 0, { y: roofY });
+roofed = place(roofed, "plant", 1, 0, { y: roofY });
+roofed = place(roofed, "siteA", 0, 0, { y: roofY, bw: GRID, bd: GRID });
+const roofCrate = roofed.cover?.[0];
+check("crate on a roof stores y", roofCrate?.y === roofY && roofY === STOREY);
+check("plant spawn on a roof stores y", roofed.plantSpawns.at(-1)?.[2] === roofY);
+check("site on a roof stores y", (roofed.sites.find((s) => s.id === "loft")?.y ?? 0) === roofY);
+const roofedWorld = compileLayout(new THREE.Scene(), roofed);
+check(
+  "crate collider sits on the roof",
+  !!roofCrate &&
+    roofedWorld.colliders.some(
+      (c) =>
+        c.min.y >= roofY - 0.05 &&
+        c.max.y <= roofY + COVER_SIZE.crate[1] + 0.05 &&
+        c.min.x < roofCrate.x &&
+        c.max.x > roofCrate.x &&
+        c.min.z < roofCrate.z &&
+        c.max.z > roofCrate.z,
+    ),
+);
+
+let twoF = setBuildingInterior(setBuildingStoreys(place(blankSpec(), "building", 0, 0, { bw: 12, bd: 10 }), 0, 2), 0, "floors");
+check("walk hint on 2F is the deck", interiorYAt(twoF, 0, 0, STOREY + 0.2) === STOREY);
+check("orbit 2F is the roof", surfaceAt(twoF, 0, 0) === 2 * STOREY);
+
+let openTop = setBuildingRoof(place(blankSpec(), "building", 0, 0, { bw: 12, bd: 10 }), 0, false);
+check("open 1F place y is ground", surfaceAt(openTop, 0, 0) === 0);
+check(
+  "open 1F has no roof walk",
+  thinWalkAt(compileLayout(new THREE.Scene(), openTop), 0, 0, STOREY).length === 0,
+);
+
+let tallWall = place(blankSpec(), "wall", 0, 0, { yaw: 0 });
+tallWall = setPartitionStoreys(tallWall, 0, 3);
+check(
+  "wall storeys 3 writes h",
+  tallWall.partitions?.[0]?.floors === 3 && Math.abs((tallWall.partitions?.[0]?.h ?? 0) - 3 * STOREY) < 1e-6,
+);
+check(
+  "3-storey wall compiles tall",
+  compileLayout(new THREE.Scene(), tallWall).colliders.some(
+    (c) => Math.abs(c.max.y - 3 * STOREY) < 0.2 && Math.min(c.max.x - c.min.x, c.max.z - c.min.z) < 0.5,
+  ),
+);
+
+function wallBlockAt(
+  w: { colliders: { min: THREE.Vector3; max: THREE.Vector3 }[] },
+  x: number,
+  z: number,
+  y = 1,
+) {
+  return w.colliders.filter(
+    (c) =>
+      c.min.y < y &&
+      c.max.y > y &&
+      c.min.x < x &&
+      c.max.x > x &&
+      c.min.z < z &&
+      c.max.z > z &&
+      Math.min(c.max.x - c.min.x, c.max.z - c.min.z) < 0.5,
+  );
+}
+
+let pair = blankSpec();
+pair = place(pair, "building", -6, 0, { bw: 12, bd: 10 });
+pair = place(pair, "building", 6, 0, { bw: 12, bd: 10 });
+check("shared face is blocked before cut", wallBlockAt(compileLayout(new THREE.Scene(), pair), 0, 0).length >= 1);
+pair = place(pair, "cut", 0, 0);
+check(
+  "cut punches the first shell",
+  (pair.buildings?.[0]?.doors ?? []).some((d) => d.wall === "e"),
+);
+check(
+  "cut punches the neighbor shell",
+  (pair.buildings?.[1]?.doors ?? []).some((d) => d.wall === "w"),
+);
+check("shared face is open after cut", wallBlockAt(compileLayout(new THREE.Scene(), pair), 0, 0).length === 0);
+
+let mirrored = blankSpec();
+mirrored = place(mirrored, "building", -6, 0, { bw: 12, bd: 10 });
+mirrored = place(mirrored, "building", 6, 0, { bw: 12, bd: 10 });
+mirrored = addOpening(mirrored, "door", { i: 1, wall: "w", at: 0, x: 0, y: 0, z: 0, floor: 0 });
+check(
+  "door on the later house also opens the first shell",
+  (mirrored.buildings?.[0]?.doors ?? []).some((d) => d.wall === "e"),
+);
+check(
+  "mirrored door opens the shared face",
+  wallBlockAt(compileLayout(new THREE.Scene(), mirrored), 0, 0).length === 0,
+);
+
+const catalog = seedCatalog(emptyLibrary(blankSpec()), LAYOUT_SPECS);
+for (const id of ["wharf", "harbor", "cove", "parish", "cut", "siding", "dust2"] as const) {
+  check(`${id} is in the studio catalog`, catalog.docs.some((d) => d.id === id));
+}
+for (const spec of LAYOUT_SPECS) {
+  const world = compileLayout(new THREE.Scene(), spec);
+  check(`${spec.id} studio spec compiles`, (world.colliders?.length ?? 0) > 8);
+}
+
+const harborWorld = compileLayout(new THREE.Scene(), HARBOR_SPEC);
+check("harbor police ground is walkable", groundHeight(harborWorld.colliders, 2.75, -15.25, 0.32, 0) >= 0.12);
+check("harbor police 2F is walkable", groundHeight(harborWorld.colliders, 2.75, -15.25, 0.32, 2.4) >= 2.7);
+check("harbor police call is Police", layoutPlaceName(HARBOR_SPEC, 2.75, -15.25) === "Police");
 
 const cam = defaultOrbit(lot.bounds);
 const tx0 = cam.tx;
 panDrag(cam, 20, 0);
 check("pan right moves look-at with the cursor", cam.tx > tx0);
+
+const tipHouse = place(blankSpec(), "building", 0, 0, { bw: 12, bd: 10 });
+const tipWorld = compileLayout(new THREE.Scene(), tipHouse);
+const downHit = pickWorld(new THREE.Vector3(0, 20, 0), new THREE.Vector3(0, -1, 0), tipWorld.colliders);
+check("look down at a roof hits the lid", Math.abs((downHit?.y ?? -1) - STOREY) < 0.25 && Math.abs(downHit?.x ?? 9) < 1);
+const slantOrigin = new THREE.Vector3(22, 8, 0);
+const slantDir = new THREE.Vector3(0, STOREY, 0).sub(slantOrigin).normalize();
+const slantHit = pickWorld(slantOrigin, slantDir, tipWorld.colliders);
+const slantGround = aimGround(slantOrigin, slantDir);
+check("angled at a roof is the lid, not dirt", Math.abs((slantHit?.y ?? -1) - STOREY) < 0.4 && Math.abs(slantHit?.x ?? 99) < 7);
+check("ground-plane pick is behind the house", (slantGround?.x ?? 0) < -10);
 
 const lib = emptyLibrary(blankSpec());
 const named = writeActive(lib, { ...blankSpec(), title: "Yard" });

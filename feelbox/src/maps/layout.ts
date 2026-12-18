@@ -3,7 +3,8 @@
  */
 import * as THREE from "three";
 import { finish, makeKit, sky, T, type Kit } from "./kit";
-import type { Site, World } from "../world";
+import type { Site, SitePad, World } from "../world";
+import { addSiteOutlinePads, mergeSitePads, siteBounds, siteCentroid, sitePads } from "../world";
 
 export type ThemeId = "winter" | "harbor" | "stone" | "dust";
 export type DoorWall = "n" | "s" | "e" | "w";
@@ -23,9 +24,13 @@ export type BuildingSpec = {
   floors?: number;
   /** Walkable decks between storeys. Omitted = floors (Siding / Yard). */
   interior?: BuildingInterior;
+  /** Walkable lid. Omitted / true = roof on. False = open top (courtyard). */
+  roof?: boolean;
   doors?: WallOpening[];
   windows?: WallOpening[];
   stairs?: DoorWall;
+  /** Holes punched in the roof (and top deck when open). */
+  holes?: XzRect[];
   mat?: "brick" | "plaster" | "wood" | "metal";
 };
 
@@ -42,7 +47,7 @@ export type SlabSpec = {
   holes?: XzRect[];
 };
 
-/** Thin interior wall. Thickness is usually kit T. */
+/** Thin interior wall. Thickness is usually kit T. Height follows storeys like a building. */
 export type PartitionSpec = {
   x: number;
   z: number;
@@ -50,9 +55,26 @@ export type PartitionSpec = {
   d: number;
   y?: number;
   h?: number;
+  floors?: number;
+};
+
+/** Ground slope. Walk height goes from `y0` at the low end to `y0+rise` at `dir`. */
+export type RampSpec = {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  y0?: number;
+  rise?: number;
+  dir: DoorWall;
 };
 
 export const HOLE_MIN = 0.12;
+export const RAMP_STEP = 0.5;
+export const RAMP_RISE = 2.88;
+export const RAMP_RISE_MAX = 12;
+export const RAMP_Y_MIN = -8;
+export const RAMP_Y_MAX = 12;
 
 export type CoverKind = "crate" | "jumpCrate" | "fullCrate" | "low" | "high" | "truck";
 
@@ -60,6 +82,8 @@ export type CoverSpec = {
   x: number;
   z: number;
   kind: CoverKind;
+  /** Walk height the box sits on. Omitted = lot (0). */
+  y?: number;
 };
 
 /**
@@ -110,6 +134,21 @@ export type AreaSpec = {
   name: string;
 };
 
+export type SiteSpec = {
+  id: Site["id"];
+  call: string;
+  name: string;
+  x: number;
+  z: number;
+  y?: number;
+  r?: number;
+  /** Painted plantable pad. Defaults to a 6m square (r = 3). */
+  w?: number;
+  d?: number;
+  /** Extra rects unioned with x/z/w/d. Omit for a single rectangle. */
+  pads?: SitePad[];
+};
+
 export type LayoutSpec = {
   id: string;
   title: string;
@@ -122,10 +161,11 @@ export type LayoutSpec = {
   partitions?: PartitionSpec[];
   cover?: CoverSpec[];
   climbs?: ClimbSpec[];
+  ramps?: RampSpec[];
   areas?: AreaSpec[];
-  sites: { id: Site["id"]; call: string; name: string; x: number; z: number; y?: number; r?: number }[];
-  plantSpawns: [number, number][];
-  watchSpawns: [number, number][];
+  sites: SiteSpec[];
+  plantSpawns: [number, number, number?][];
+  watchSpawns: [number, number, number?][];
   routes: [number, number, number?][][];
   lamps?: [number, number][];
   trees?: [number, number][];
@@ -172,6 +212,17 @@ export function punchRects(host: XzRect, holes: XzRect[] | undefined, min = HOLE
     rects = next;
   }
   return rects;
+}
+
+export function intersectRect(a: XzRect, b: XzRect, min = HOLE_MIN): XzRect[] {
+  const x0 = Math.max(a.x - a.w / 2, b.x - b.w / 2);
+  const x1 = Math.min(a.x + a.w / 2, b.x + b.w / 2);
+  const z0 = Math.max(a.z - a.d / 2, b.z - b.d / 2);
+  const z1 = Math.min(a.z + a.d / 2, b.z + b.d / 2);
+  const w = x1 - x0;
+  const d = z1 - z0;
+  if (w < min || d < min) return [];
+  return [{ x: (x0 + x1) / 2, z: (z0 + z1) / 2, w, d }];
 }
 
 function spans(a: number, b: number, gaps: { c: number; w: number }[]) {
@@ -241,18 +292,56 @@ export function buildingHasDecks(b: BuildingSpec) {
   return buildingFloors(b) > 1 && buildingInterior(b) === "floors";
 }
 
-/** Walkable lid on every building, any storey count. Inset so the walls stay a parapet. */
-export function buildingRoof(b: BuildingSpec, wallH = 6.2): SlabSpec {
-  return {
-    x: b.x,
-    z: b.z,
-    w: Math.max(HOLE_MIN, b.w - T),
-    d: Math.max(HOLE_MIN, b.d - T),
-    y: buildingBase(b) + buildingHeight(b, wallH),
-  };
+export function buildingHasRoof(b: BuildingSpec) {
+  return b.roof !== false;
 }
 
-/** Later same-Y decks lose overlapping XZ. User floors (and later buildings) also lose earlier shells so they cannot glow against walls. */
+/** Walk height to stamp on this shell: roof lid, else the top interior deck / ground. */
+export function buildingPlaceY(b: BuildingSpec, wallH = 6.2) {
+  const base = buildingBase(b);
+  if (buildingHasRoof(b)) return base + buildingHeight(b, wallH);
+  if (buildingHasDecks(b)) return base + (buildingFloors(b) - 1) * STOREY;
+  return base;
+}
+
+export function partitionFloors(p: PartitionSpec) {
+  if (p.floors != null) return Math.max(STOREY_MIN, Math.min(STOREY_MAX, Math.round(p.floors)));
+  return Math.max(STOREY_MIN, Math.min(STOREY_MAX, Math.round((p.h ?? STOREY) / STOREY)));
+}
+
+export function partitionHeight(p: PartitionSpec) {
+  return p.h ?? partitionFloors(p) * STOREY;
+}
+
+/** Walkable lid unless `roof: false`. Inset so the walls stay a parapet. */
+export function buildingRoof(b: BuildingSpec, wallH = 6.2): SlabSpec | null {
+  if (!buildingHasRoof(b)) return null;
+  const inner = buildingInner(b);
+  return { ...inner, y: buildingBase(b) + buildingHeight(b, wallH), holes: b.holes };
+}
+
+/** Interior footprint, inset so a painted floor cannot glow on the walls. */
+export function buildingInner(b: BuildingSpec): XzRect {
+  return { x: b.x, z: b.z, w: Math.max(HOLE_MIN, b.w - T), d: Math.max(HOLE_MIN, b.d - T) };
+}
+
+/** Roof, plus interior decks when the shell is not hollow. */
+export function buildingOwnsDeckAt(b: BuildingSpec, y: number, wallH = 6.2, yEps = WALK_Y_EPS) {
+  const base = buildingBase(b);
+  if (buildingHasRoof(b) && Math.abs(y - (base + buildingHeight(b, wallH))) <= yEps) return true;
+  if (!buildingHasDecks(b)) return false;
+  const floors = buildingFloors(b);
+  for (let f = 1; f < floors; f++) {
+    if (Math.abs(y - (base + f * STOREY)) <= yEps) return true;
+  }
+  return false;
+}
+
+/**
+ * Later same-Y decks lose overlapping XZ. User floors lose earlier shells so they
+ * cannot glow against walls. Hollow volumes keep a painted interior deck (Harbor Police).
+ * Ground-level wood still cannot run through a house that already has decks.
+ */
 export function resolveWalkDecks(
   decks: WalkDeck[],
   buildings: BuildingSpec[] = [],
@@ -270,7 +359,18 @@ export function resolveWalkDecks(
     for (let i = 0; i < last; i++) {
       const b = buildings[i]!;
       if (!buildingOccupiesWalkY(b, deck.y, wallH)) continue;
-      pieces = pieces.flatMap((p) => subtractRect(p, buildingShell(b)));
+      const shell = buildingShell(b);
+      if (buildingInterior(b) === "empty" && !buildingOwnsDeckAt(b, deck.y, wallH, yEps)) {
+        const inner = buildingInner(b);
+        const next: XzRect[] = [];
+        for (const p of pieces) {
+          next.push(...subtractRect(p, shell));
+          next.push(...intersectRect(p, inner));
+        }
+        pieces = next;
+        continue;
+      }
+      pieces = pieces.flatMap((p) => subtractRect(p, shell));
     }
     for (const p of pieces) out.push({ x: p.x, z: p.z, w: p.w, d: p.d, y: deck.y });
   }
@@ -285,6 +385,34 @@ export function buildingHeight(b: BuildingSpec, wallH = 6.2) {
 
 export function buildingBase(b: BuildingSpec) {
   return b.y ?? 0;
+}
+
+export function rampLow(r: RampSpec) {
+  return r.y0 ?? 0;
+}
+
+export function rampRise(r: RampSpec) {
+  const n = r.rise ?? RAMP_RISE;
+  return Math.max(RAMP_STEP, Math.min(RAMP_RISE_MAX, n));
+}
+
+export function rampHigh(r: RampSpec) {
+  return rampLow(r) + rampRise(r);
+}
+
+export function rampHeightAt(r: RampSpec, x: number, z: number) {
+  if (Math.abs(x - r.x) > r.w / 2 + 1e-6 || Math.abs(z - r.z) > r.d / 2 + 1e-6) return null;
+  const yLo = rampLow(r);
+  const yHi = rampHigh(r);
+  let t: number;
+  if (r.dir === "n" || r.dir === "s") {
+    t = r.d <= 1e-6 ? 0 : (z - (r.z - r.d / 2)) / r.d;
+    if (r.dir === "s") t = 1 - t;
+  } else {
+    t = r.w <= 1e-6 ? 0 : (x - (r.x - r.w / 2)) / r.w;
+    if (r.dir === "w") t = 1 - t;
+  }
+  return yLo + Math.max(0, Math.min(1, t)) * (yHi - yLo);
 }
 
 export function asLayoutSpec(raw: unknown): LayoutSpec | null {
@@ -412,14 +540,66 @@ function coverMat(kit: Kit, kind: CoverKind, h: number) {
 }
 
 function coverAt(kit: Kit, c: CoverSpec) {
+  const y0 = c.y ?? 0;
   if (c.kind === "truck") {
-    kit.box(c.x, 0.7, c.z, 5.2, 1.4, 2.1, kit.mat("metal", 4, 1.4));
-    kit.box(c.x - 1.6, 0.42, c.z, 0.7, 0.84, 0.7, kit.mat("metal", 0.6, 0.6));
-    kit.box(c.x + 1.6, 0.42, c.z, 0.7, 0.84, 0.7, kit.mat("metal", 0.6, 0.6));
+    kit.box(c.x, y0 + 0.7, c.z, 5.2, 1.4, 2.1, kit.mat("metal", 4, 1.4));
+    kit.box(c.x - 1.6, y0 + 0.42, c.z, 0.7, 0.84, 0.7, kit.mat("metal", 0.6, 0.6));
+    kit.box(c.x + 1.6, y0 + 0.42, c.z, 0.7, 0.84, 0.7, kit.mat("metal", 0.6, 0.6));
     return;
   }
   const [sx, sy, sz] = COVER_SIZE[c.kind];
-  kit.box(c.x, sy / 2, c.z, sx, sy, sz, coverMat(kit, c.kind, sy), true, COVER_WALK[c.kind]);
+  kit.box(c.x, y0 + sy / 2, c.z, sx, sy, sz, coverMat(kit, c.kind, sy), true, COVER_WALK[c.kind]);
+}
+
+function addRamp(kit: Kit, r: RampSpec, mat: THREE.Material) {
+  const yLo = rampLow(r);
+  const yHi = rampHigh(r);
+  const hw = r.w / 2;
+  const hd = r.d / 2;
+  const yb = Math.min(yLo, yHi) - 0.08;
+  const top = { sw: yLo, se: yLo, nw: yLo, ne: yLo };
+  if (r.dir === "n") {
+    top.nw = top.ne = yHi;
+  } else if (r.dir === "s") {
+    top.sw = top.se = yHi;
+  } else if (r.dir === "e") {
+    top.se = top.ne = yHi;
+  } else {
+    top.sw = top.nw = yHi;
+  }
+  const g = new THREE.BufferGeometry();
+  const pos = new Float32Array([
+    -hw, yb, -hd, hw, yb, -hd, hw, yb, hd, -hw, yb, hd,
+    -hw, top.sw, -hd, hw, top.se, -hd, hw, top.ne, hd, -hw, top.nw, hd,
+  ]);
+  g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  g.setIndex([
+    4, 5, 6, 4, 6, 7,
+    0, 2, 1, 0, 3, 2,
+    0, 1, 5, 0, 5, 4,
+    3, 7, 6, 3, 6, 2,
+    0, 4, 7, 0, 7, 3,
+    1, 2, 6, 1, 6, 5,
+  ]);
+  g.computeVertexNormals();
+  const mesh = new THREE.Mesh(g, mat);
+  mesh.position.set(r.x, 0, r.z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  kit.root.add(mesh);
+  kit.shootables.push(mesh);
+  const axis = r.dir === "e" || r.dir === "w" ? "x" : "z";
+  kit.colliders.push({
+    min: new THREE.Vector3(r.x - hw, yb, r.z - hd),
+    max: new THREE.Vector3(r.x + hw, Math.max(yLo, yHi) + 0.02, r.z + hd),
+    walk: true,
+    shot: true,
+    ramp: {
+      axis,
+      y0: axis === "x" ? (r.dir === "w" ? yHi : yLo) : r.dir === "s" ? yHi : yLo,
+      y1: axis === "x" ? (r.dir === "w" ? yLo : yHi) : r.dir === "s" ? yLo : yHi,
+    },
+  });
 }
 
 export function layoutPlaceName(spec: LayoutSpec, x: number, z: number, _y = 0): string {
@@ -496,14 +676,6 @@ export function compileLayout(scene: THREE.Scene, spec: LayoutSpec, opts?: { cla
   scene.add(sun);
 
   const lot: XzRect = { x: cx, z: cz, w: gw + 6, d: gd + 6 };
-  const groundHoles = (spec.slabs ?? []).filter((s) => s.y <= DECK_H + WALK_Y_EPS);
-  for (const p of punchRects(lot, groundHoles)) {
-    const gmat = kit.mat(theme.ground, p.w / 2, p.d / 2);
-    gmat.polygonOffset = true;
-    gmat.polygonOffsetFactor = 1;
-    gmat.polygonOffsetUnits = 1;
-    kit.box(p.x, -0.06, p.z, p.w, 0.12, p.d, gmat, true, true);
-  }
   const rim = kit.mat(theme.wall, 20, 6);
   wallAlongX(kit, maxZ, minX, maxX, 0, H, rim, []);
   wallAlongX(kit, minZ, minX, maxX, 0, H, rim, []);
@@ -549,16 +721,30 @@ export function compileLayout(scene: THREE.Scene, spec: LayoutSpec, opts?: { cla
         }
       }
     }
-    walkDecks.push({ ...buildingRoof(b, H), owner: i });
+    const roof = buildingRoof(b, H);
+    if (roof) walkDecks.push({ ...roof, owner: i });
   }
 
   for (const s of spec.slabs ?? []) walkDecks.push(s);
-  for (const p of resolveWalkDecks(walkDecks, buildings, H)) {
+  const resolved = resolveWalkDecks(walkDecks, buildings, H);
+  const groundHoles = [
+    ...resolved.filter((s) => s.y <= DECK_H + WALK_Y_EPS),
+    ...(spec.ramps ?? []).filter((r) => rampLow(r) < 0.2).map((r) => ({ x: r.x, z: r.z, w: r.w, d: r.d })),
+  ];
+  for (const p of punchRects(lot, groundHoles)) {
+    const gmat = kit.mat(theme.ground, p.w / 2, p.d / 2);
+    gmat.polygonOffset = true;
+    gmat.polygonOffsetFactor = 1;
+    gmat.polygonOffsetUnits = 1;
+    kit.box(p.x, -0.06, p.z, p.w, 0.12, p.d, gmat, true, true);
+  }
+  for (const r of spec.ramps ?? []) addRamp(kit, r, kit.mat(theme.ground, r.w / 2, r.d / 2));
+  for (const p of resolved) {
     kit.box(p.x, p.y - DECK_H / 2, p.z, p.w, DECK_H, p.d, kit.mat("wood", p.w / 2, p.d / 2), true, true);
   }
 
   for (const p of spec.partitions ?? []) {
-    const h = p.h ?? STOREY;
+    const h = partitionHeight(p);
     const y0 = p.y ?? 0;
     kit.box(p.x, y0 + h / 2, p.z, p.w, h, p.d, kit.mat(theme.wall, Math.max(p.w, p.d) / 2, h / 2));
   }
@@ -573,16 +759,19 @@ export function compileLayout(scene: THREE.Scene, spec: LayoutSpec, opts?: { cla
   }
 
   for (const s of spec.sites) {
-    kit.pad(s.x, s.y ?? 0, s.z);
-    kit.siteMarker(kit.v(s.x, s.z, 1.4), s.call);
+    const pads = mergeSitePads(sitePads(s));
+    const y = s.y ?? 0;
+    const c = siteCentroid(pads);
+    addSiteOutlinePads(kit.root, pads, y, clay ? 0.58 : 0.4);
+    kit.siteMarker(kit.v(c.x, c.z, y + 1.85), s.call);
   }
   if (clay) {
     const plantMat = new THREE.MeshLambertMaterial({ color: 0xb88a78 });
     const watchMat = new THREE.MeshLambertMaterial({ color: 0x8a9098 });
     const lampMat = new THREE.MeshLambertMaterial({ color: 0x7a7874 });
     const treeMat = new THREE.MeshLambertMaterial({ color: 0x8a867c });
-    for (const [x, z] of spec.plantSpawns) kit.box(x, 0.12, z, 1.2, 0.24, 1.2, plantMat, false, true, false);
-    for (const [x, z] of spec.watchSpawns) kit.box(x, 0.12, z, 1.2, 0.24, 1.2, watchMat, false, true, false);
+    for (const [x, z, y] of spec.plantSpawns) kit.box(x, (y ?? 0) + 0.12, z, 1.2, 0.24, 1.2, plantMat, false, true, false);
+    for (const [x, z, y] of spec.watchSpawns) kit.box(x, (y ?? 0) + 0.12, z, 1.2, 0.24, 1.2, watchMat, false, true, false);
     for (const [x, z] of spec.lamps ?? []) kit.box(x, 1.6, z, 0.2, 3.2, 0.2, lampMat, false);
     for (const [x, z] of spec.trees ?? []) kit.box(x, 2, z, 1.8, 4, 1.8, treeMat, false);
   } else {
@@ -590,8 +779,8 @@ export function compileLayout(scene: THREE.Scene, spec: LayoutSpec, opts?: { cla
     for (const [x, z] of spec.trees ?? []) kit.tree(x, z);
   }
 
-  const plantSpawns = spec.plantSpawns.map(([x, z]) => kit.v(x, z));
-  const watchSpawns = spec.watchSpawns.map(([x, z]) => kit.v(x, z));
+  const plantSpawns = spec.plantSpawns.map(([x, z, y]) => kit.v(x, z, y));
+  const watchSpawns = spec.watchSpawns.map(([x, z, y]) => kit.v(x, z, y));
   const waypoints = spec.routes.map((r) => r.map(([x, z, y]) => kit.v(x, z, y)));
 
   return finish(kit, {
@@ -602,15 +791,23 @@ export function compileLayout(scene: THREE.Scene, spec: LayoutSpec, opts?: { cla
     watchSpawns,
     waypoints,
     bounds: spec.bounds,
-    sites: spec.sites.map((s) => ({
-      id: s.id,
-      call: s.call,
-      name: s.name,
-      x: s.x,
-      y: s.y ?? 0,
-      z: s.z,
-      r: s.r ?? 3,
-    })),
+    sites: spec.sites.map((s) => {
+      const pads = mergeSitePads(sitePads(s));
+      const c = siteCentroid(pads);
+      const b = siteBounds(pads);
+      return {
+        id: s.id,
+        call: s.call,
+        name: s.name,
+        x: c.x,
+        y: s.y ?? 0,
+        z: c.z,
+        r: s.r ?? Math.max(b.w, b.d) / 2,
+        w: b.w,
+        d: b.d,
+        pads: pads.length > 1 ? pads : undefined,
+      };
+    }),
     placeName: (x, z, y) => layoutPlaceName(spec, x, z, y),
   });
 }
@@ -635,8 +832,8 @@ export const YARD_SPEC: LayoutSpec = {
     { x: 0, z: -10, kind: "truck" },
   ],
   sites: [
-    { id: "loft", call: "A", name: "Shed", x: -14, z: 8 },
-    { id: "well", call: "B", name: "Lot", x: 14, z: -6 },
+    { id: "loft", call: "A", name: "Shed", x: -14, z: 8, w: 6, d: 6 },
+    { id: "well", call: "B", name: "Lot", x: 14, z: -6, w: 6, d: 6 },
   ],
   plantSpawns: [
     [-30, 0],

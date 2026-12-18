@@ -5,10 +5,11 @@ import "./style.css";
 import * as THREE from "three";
 import { collideXZ, groundHeight, inSite, rayShot, rayWorld, spawnYaw } from "./world";
 import { buildMap, MAPS, LAYOUT_SPECS, compileLayout, specForMap, type MapId } from "./maps";
-import { asLayoutSpec, buildingFloors, buildingInterior, type LayoutSpec } from "./maps/layout";
+import { asLayoutSpec, buildingFloors, buildingHasRoof, buildingInterior, partitionFloors, RAMP_RISE, rampLow, rampRise, type LayoutSpec } from "./maps/layout";
 import { botTargets, createBots, despawnBot, HEAD_POP_RATE, hurtBot, popHead, popPawnHead, refillBotPawn, resetBots, restoreHead, restorePawnHead, spawnBot, updateBots, updateGore, type Bot } from "./bots";
 import {
   hideDeath,
+  hideDeathOverlay,
   hidePodium,
   holdScoreboard,
   paintNetMeter,
@@ -36,6 +37,8 @@ import {
   nadeColor,
   NADE_MAX,
   NADE_ORDER,
+  nextHeldNade,
+  throwProgress,
   smokeBlocksLos,
   smokeCoverage,
   stunDuration,
@@ -53,7 +56,8 @@ import {
   createMatch,
   displayName,
   interruptPlant,
-  isPlanting,
+  isWireRooted,
+  filterDeathSpec,
   livingSeatIds,
   markSeatsFromBodies,
   dropWire,
@@ -66,6 +70,7 @@ import {
   roundFrozen,
   slotById,
   tickMatch,
+  recapHoldFromReel,
   trySkipBestPlay,
   vacateSlot,
   waitingForPlayers,
@@ -78,10 +83,13 @@ import {
   BUILD_IDS,
   KIT_IDS,
   addOpening,
-  aimGround,
   applyOrbit,
   blankSpec,
   bumpBuildingStoreys,
+  bumpPartitionStoreys,
+  bumpRampLow,
+  bumpRampRise,
+  cameraRay,
   canvasNdc,
   cellKey,
   callName,
@@ -111,9 +119,11 @@ import {
   orbitDrag,
   panDrag,
   paletteOf,
+  pickAtY,
   pickBuildingWall,
-  pickGround,
+  pickResizeHandle,
   pickStudioHit,
+  pickWorld,
   place,
   placeBuildingRect,
   playableSpec,
@@ -125,11 +135,20 @@ import {
   saveStored,
   setLotHandle,
   SLAB_Y,
+  resizePickY,
+  rotateBuilding,
+  rotateRamp,
   setAreaName,
   setBuildingInterior,
+  setBuildingRoof,
+  setRampDir,
+  dirFromYaw,
+  wallFromClimb,
   snapFloor,
   studioAreaIndex,
   studioBuildingIndex,
+  studioPartitionIndex,
+  studioRampIndex,
   surfaceAt,
   interiorYAt,
   wallHeightAt,
@@ -157,14 +176,15 @@ import {
   writeBrowserLibrary,
   type StudioLibrary,
 } from "./maps/studio-lib";
-import { buildPawn, pawnStyle, poseStance, setPawnCloth, stepWalkFromPos, teamCloth, packLook } from "./pawn";
-import { clearPodium, mountPodium, podiumLookAt } from "./podium";
+import { buildPawn, pawnStyle, meshStyle, poseStance, setPawnCloth, setPawnHeldVisible, stepWalkFromPos, teamCloth, packLook, MESH_STYLES, parseMeshId } from "./pawn";
+import { clearPodium, framePodiumView, mountPodium, podiumCam, podiumLookAt, unframePodiumView } from "./podium";
 import { pickBodyVictim, pawnHitMeshes, remoteTargets, meleeTarget, type LiveBody } from "./combat";
 import {
+  advancePlayT,
   clearTape,
   createTape,
-  FAST_RATE,
   inSlowWindow,
+  killcamWindow,
   killsReached,
   pickMvp,
   playBounds,
@@ -172,18 +192,22 @@ import {
   pushKill,
   recapWindow,
   reelDrivesBotMeshes,
+  reelWallTime,
   reelWorldPawnVisible,
-  samplePoses,
+  sampleTape,
   PLAY_RATE,
   watchLabel,
   type KillClip,
   type Pose,
+  type TapeFx,
 } from "./replay";
 import {
   makeKar98,
+  makeKar98Two,
   makeKar98Scoped,
   makeMosin,
   makeRightArm,
+  makeLeftArm,
   poseKnifeRest,
   poseKnifeSlash,
   applyReloadPose,
@@ -193,21 +217,25 @@ import {
   poseArm,
   reloadBoltK,
   rifleWrist,
+  poseAdsMask,
   knifeWrist,
   nadeWrist,
   RIFLES,
   isRifleId,
   rifleFromWeapon,
   type RifleId,
+  type RifleView,
 } from "./weapons";
 import {
   GUN_BLURB,
+  LOADOUT_IDS,
   PRIMARY_IDS,
   bindKeys,
+  botRifle,
   gunName,
   hudWeaponLine,
+  loadoutFromPicks,
   parseLoadout,
-  secondaryChoices,
   type SecondaryId,
 } from "./loadout";
 import { makeBomb } from "./bomb";
@@ -219,8 +247,11 @@ import {
   pressFire,
   releaseFire,
 } from "./fireQueue";
-import { accountKey, accountLook, bindIdentity, isRegistered, openLogin, paintIdentity } from "./account";
-import { COW_SECS, connectNet, fetchServers, playWsUrl, serverGone, setNetName, setNetSkin, setNetLook, setNetPlayerKey, type NetHandle, type Snapshot } from "./net";
+import { accountKey, accountLook, closeLogin, closeRegister, isRegistered, openLogin, paintIdentity } from "./account";
+import { careerBoard, closeStatsPage, loadBoard, loadCareer, openStatsPage, paintStatsChrome, paintStatsPage, statsPageOpen, vsRecord } from "./career";
+import { createGameRenderer } from "./gl";
+import { refreshLobby, setIdentityHandlers, setJoinHandler, startLobby } from "./lobby";
+import { COW_SECS, connectNet, playWsUrl, serverGone, setNetName, setNetSkin, setNetLook, setNetPlayerKey, type NetHandle, type Snapshot } from "./net";
 import {
   applyMatchSnap,
   buildSnapshot,
@@ -239,20 +270,29 @@ import {
 } from "./peers";
 import { prefs, savePrefs } from "./prefs";
 import { bindCrosshairSettings } from "./crosshair";
-import { LOOK_SLOTS, applyLookChoice, lookView, type LookSlot } from "./look";
+import { LOOK_GROUPS, LOOK_SLOTS, applyLookChoice, lookBodyCam, lookDetailCam, lookView, type LookSlot } from "./look";
+import { clearLookThumbs, lookOptionThumb } from "./look-thumbs";
 import { setStepVolume, tickSteps } from "./steps";
 import { createHoldSound, isActivelyCutting, tickHoldSound } from "./holdSound";
 import { applyLine, noteHit, noteKill, line, resetStats, swapLines } from "./stats";
 import { jumpSpeed, meleeReach, tuning } from "./tuning";
 import { makeMelee } from "./knife-variants";
+import {
+  bindGunPreview,
+  renderGunPreview,
+  setGunPreviewVisible,
+  syncGunPreviews,
+  tickGunPreview,
+} from "./gunPreview";
 
 const RADIUS = 0.32;
 const RELOAD = 1.45;
 const MOUSE = 0.0036;
 const HP_MAX = 100;
 const FRAG_R = 6.5;
+meshStyle.current = prefs.meshStyle;
 
-const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
+let canvas = document.querySelector<HTMLCanvasElement>("#view")!;
 const startEl = document.querySelector<HTMLElement>("#start")!;
 const hitmark = document.querySelector<HTMLElement>("#hitmark")!;
 const hurtEl = document.querySelector<HTMLElement>("#hurt")!;
@@ -261,9 +301,13 @@ const veilEl = document.querySelector<HTMLElement>("#smoke-veil")!;
 const flashVeil = document.querySelector<HTMLElement>("#flash-veil");
 const stunVeil = document.querySelector<HTMLElement>("#stun-veil");
 
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+startLobby();
+const gl = createGameRenderer(canvas);
+canvas = gl.canvas;
+const renderer = gl.renderer;
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
+renderer.setClearColor(0x0c0e0a, 1);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.98;
@@ -275,6 +319,11 @@ let mapId: string = "wharf";
 let customSpec: LayoutSpec | null = null;
 let lobbyStudioMaps: { id: string; title: string }[] = [];
 let world = buildMap(scene, mapId as MapId);
+
+let joinReturn: "lobby" | "play" | "spec" = "lobby";
+let joinStep: "team" | "guns" = "team";
+let pickedGuns: SecondaryId[] = [];
+let pauseOpenedAt = 0;
 
 function calloutAt(x: number, z: number, y = 0) {
   return world.placeName?.(x, z, y) ?? placeName(x, z, y);
@@ -337,6 +386,7 @@ lockerPawn.visible = false;
 scene.add(lockerPawn);
 const locker = {
   on: false,
+  onboarding: false,
   dragging: false,
   team: (prefs.team ?? "ember") as "ember" | "stone",
   zoom: 1,
@@ -347,6 +397,7 @@ const locker = {
   fov: 34,
   slot: "face" as LookSlot,
 };
+const lockerBodyCam = new THREE.PerspectiveCamera(42, 1, 0.12, 80);
 const match = createMatch();
 {
   const you = humanSlot(match);
@@ -402,7 +453,7 @@ let appliedSeq = -1;
 const predHist: PredSample[] = [];
 
 let lastBeat = 0;
-let refreshServers: () => Promise<void> = async () => {};
+let refreshServers: () => Promise<void> = refreshLobby;
 
 function bindNet(handle: NetHandle) {
   handle.onSnapshot((snap) => {
@@ -427,14 +478,25 @@ function bindNet(handle: NetHandle) {
 }
 
 let joiningName = "";
-let joinStep: "team" | "guns" = "team";
 
 function joinPanel() {
   return document.querySelector<HTMLElement>("#join-team");
 }
 
+function inServerSession() {
+  return document.body.classList.contains("joined") || net.status !== "offline";
+}
+
+function onJoinScreen() {
+  return (
+    document.body.classList.contains("choosing") ||
+    (document.body.classList.contains("joined") &&
+      !document.body.classList.contains("started") &&
+      !document.body.classList.contains("spectating"))
+  );
+}
+
 function hideJoinTeam() {
-  joinStep = "team";
   const panel = joinPanel();
   if (panel) {
     panel.hidden = true;
@@ -444,12 +506,43 @@ function hideJoinTeam() {
   if (pick) pick.hidden = true;
   const guns = document.querySelector<HTMLElement>("#join-loadout");
   if (guns) guns.hidden = true;
+  const specBtn = document.querySelector<HTMLButtonElement>("#join-spec");
+  if (specBtn) specBtn.hidden = true;
+  document.body.classList.remove("choosing");
+  setGunPreviewVisible(false);
   const list = document.querySelector<HTMLElement>("#server-list");
-  if (list) list.hidden = false;
+  const showList = !document.body.classList.contains("joined");
+  if (list && showList) list.hidden = false;
+  const table = document.querySelector<HTMLElement>(".server-table");
+  if (table && showList) table.hidden = false;
 }
 
 function awaitingTeamPick() {
-  return net.role === "client" && !document.body.classList.contains("started");
+  return (
+    net.role === "client" &&
+    !document.body.classList.contains("started") &&
+    !document.body.classList.contains("spectating")
+  );
+}
+
+function joinLook() {
+  return accountLook() || packLook(prefs.look);
+}
+
+function sendJoinTeam(team: Team) {
+  prefs.team = team;
+  savePrefs();
+  if (net.role === "client") {
+    net.sendEvent({
+      kind: "joinTeam",
+      team,
+      name: prefs.name,
+      skin: prefs.skin,
+      look: joinLook(),
+      playerKey: accountKey() || prefs.playerKey,
+    });
+  }
+  paintTeamPick();
 }
 
 function joinGame(name?: string) {
@@ -463,14 +556,18 @@ function joinGame(name?: string) {
   }
   if (net.role === "client") {
     if (document.body.classList.contains("started")) enterPlay();
-    else paintJoin();
+    else openChooseTeam("lobby");
     return;
   }
   if (name) joiningName = name;
   lastBeat = performance.now();
+  joinReturn = "lobby";
+  joinStep = "team";
   net.destroy();
   net = connectNet(playWsUrl());
   bindNet(net);
+  document.body.classList.add("joined", "choosing");
+  paintLoadout();
   paintJoin();
 }
 
@@ -478,8 +575,94 @@ function enterPlay() {
   lastBeat = lastBeat || performance.now();
   rifleKind = prefs.loadout.primary;
   weapon = "rifle";
-  document.body.classList.add("started");
+  joinReturn = "play";
+  joinStep = "team";
+  pickedGuns = [];
+  document.body.classList.add("started", "joined");
+  document.body.classList.remove("choosing", "spectating", "paused");
+  hideJoinTeam();
+  closePause();
+  camera.near = 0.05;
+  camera.far = 85;
+  camera.fov = 90;
+  camera.updateProjectionMatrix();
+  requestAnimationFrame(() => lock());
+}
+
+function enterSpectate() {
+  lastBeat = lastBeat || performance.now();
+  joinReturn = "spec";
+  if (net.role === "client") net.sendEvent({ kind: "spectate" });
+  document.body.classList.add("joined", "spectating");
+  document.body.classList.remove("choosing", "started", "paused", "playing");
+  hideJoinTeam();
+  closePause();
+  specFly.x = camera.position.x;
+  specFly.y = camera.position.y;
+  specFly.z = camera.position.z;
+  yaw = camera.rotation.y;
+  pitch = Math.max(-1.4, Math.min(1.4, camera.rotation.x || -0.72));
+  camera.near = 0.05;
+  camera.far = 400;
   lock();
+}
+
+function closePause() {
+  document.body.classList.remove("paused");
+  const el = document.querySelector<HTMLElement>("#pause");
+  if (el) el.hidden = true;
+}
+
+function openPause() {
+  if (studio.on || locker.on || studio.playing) return;
+  if (!document.body.classList.contains("joined") && net.status === "offline") return;
+  document.body.classList.add("paused", "joined");
+  document.body.classList.remove("choosing", "playing");
+  hideJoinTeam();
+  const el = document.querySelector<HTMLElement>("#pause");
+  if (el) el.hidden = false;
+  const gunsBtn = document.querySelector<HTMLButtonElement>("#pause-guns");
+  if (gunsBtn) {
+    gunsBtn.hidden =
+      document.body.classList.contains("spectating") || !document.body.classList.contains("started");
+  }
+  pauseOpenedAt = performance.now();
+  document.exitPointerLock();
+}
+
+function beginGunStep() {
+  joinStep = "guns";
+  pickedGuns = [];
+  paintLoadout();
+  paintJoin();
+}
+
+function openChooseTeam(from: "lobby" | "play" | "spec" = "lobby") {
+  joinReturn = from;
+  joinStep = "team";
+  pickedGuns = [];
+  document.body.classList.add("joined", "choosing");
+  document.body.classList.remove("paused", "started", "spectating", "playing");
+  closePause();
+  paintLoadout();
+  paintJoin();
+  document.exitPointerLock();
+}
+
+function openChooseGuns(from: "lobby" | "play" | "spec" = "play") {
+  joinReturn = from;
+  document.body.classList.add("joined", "choosing");
+  document.body.classList.remove("paused", "started", "spectating", "playing");
+  closePause();
+  beginGunStep();
+  document.exitPointerLock();
+}
+
+function leavePauseToGame() {
+  closePause();
+  if (joinReturn === "spec" || document.body.classList.contains("spectating")) enterSpectate();
+  else if (joinReturn === "play" || document.body.classList.contains("started")) enterPlay();
+  else openChooseTeam(joinReturn);
 }
 
 function leaveToLobby() {
@@ -491,8 +674,9 @@ function leaveToLobby() {
     studio.orbiting = false;
     studio.panning = false;
     studioGhost.visible = false;
-    document.body.classList.remove("studio", "studio-nav", "studio-walk", "studio-hand", "studio-grab", "locker", "locker-drag");
+    document.body.classList.remove("studio", "studio-nav", "studio-walk", "studio-hand", "studio-grab", "locker", "locker-drag", "onboarding");
     locker.on = false;
+    locker.onboarding = false;
     lockerPawn.visible = false;
   }
   net.destroy();
@@ -505,7 +689,30 @@ function leaveToLobby() {
   hideJoinTeam();
   studio.playing = false;
   stopReel();
-  document.body.classList.remove("started", "playing", "admin", "settings", "dead", "ads", "bestplay", "podium", "studio-play");
+  if (killCam) stopKillCam();
+  freeLook = false;
+  joinReturn = "lobby";
+  joinStep = "team";
+  pickedGuns = [];
+  closePause();
+  setGunPreviewVisible(false);
+  document.body.classList.remove(
+    "started",
+    "playing",
+    "admin",
+    "settings",
+    "dead",
+    "ads",
+    "bestplay",
+    "podium",
+    "studio-play",
+    "killcam",
+    "joined",
+    "choosing",
+    "spectating",
+    "paused",
+    "orbiting",
+  );
   document.exitPointerLock();
   paintJoin();
   void refreshServers();
@@ -516,6 +723,7 @@ function paintJoin() {
   const list = document.querySelector<HTMLElement>("#server-list");
   const pick = document.querySelector<HTMLElement>("#join-team-pick");
   const panel = joinPanel();
+  const specBtn = document.querySelector<HTMLButtonElement>("#join-spec");
   const who = joiningName || "the game";
   const whoEl = document.querySelector("#join-who");
   if (whoEl) whoEl.textContent = who;
@@ -536,20 +744,40 @@ function paintJoin() {
   }
   const connecting = net.status === "connecting";
   const rejected = net.status === "rejected";
-  const picking = awaitingTeamPick();
-  const onTeam = picking && joinStep === "team";
-  const onGuns = picking && joinStep === "guns";
-  if (list) list.hidden = connecting || picking || rejected;
-  if (pick) pick.hidden = !onTeam;
+  const menuUp =
+    document.body.classList.contains("paused") || document.body.classList.contains("settings");
+  const picking =
+    !menuUp && (document.body.classList.contains("choosing") || awaitingTeamPick());
+  if (picking) document.body.classList.add("choosing", "joined");
+  const ready = net.role === "client" && !connecting;
+  const teamStep = picking && joinStep === "team";
+  const gunStep = picking && joinStep === "guns";
+  const hideList = connecting || picking || rejected || document.body.classList.contains("joined");
+  if (list) list.hidden = hideList;
+  const table = document.querySelector<HTMLElement>(".server-table");
+  if (table) table.hidden = hideList;
+  if (pick) pick.hidden = !teamStep;
   const guns = document.querySelector<HTMLElement>("#join-loadout");
-  if (guns) guns.hidden = !onGuns;
-  if (panel) {
-    panel.hidden = !connecting && !picking && !rejected;
-    panel.classList.toggle("pick", onTeam);
-    panel.classList.toggle("loadout", onGuns);
+  if (guns) guns.hidden = !gunStep;
+  if (specBtn) {
+    specBtn.hidden = !teamStep;
+    specBtn.disabled = !ready;
   }
+  if (pick) {
+    pick.querySelectorAll("button").forEach((b) => {
+      (b as HTMLButtonElement).disabled = !ready;
+    });
+  }
+  if (panel) {
+    panel.hidden = menuUp || (!picking && !connecting && !rejected);
+    panel.classList.toggle("pick", teamStep || (picking && connecting));
+    panel.classList.toggle("loadout", gunStep);
+  }
+  setGunPreviewVisible(!!gunStep);
   const ask = document.querySelector<HTMLElement>("#join-team .join-ask");
-  if (ask) ask.textContent = onGuns ? "Choose weapons" : "Pick a side";
+  if (ask) {
+    ask.textContent = !ready ? "Connecting" : gunStep ? "Select two weapons" : "Pick a side";
+  }
   if (!list) return;
   for (const row of list.querySelectorAll<HTMLButtonElement>(".server-row")) {
     row.classList.toggle("busy", connecting);
@@ -577,6 +805,14 @@ type Reel = {
 let reel: Reel | null = null;
 let reelPlayed = false;
 let lastRecord = -1;
+let killCam: { killerId: number; playT: number; endT: number } | null = null;
+let freeLook = false;
+const specFly = { x: 0, y: 8, z: 0 };
+let viewFx: TapeFx = { nades: [], clouds: [] };
+
+function viewingTape() {
+  return reel !== null || killCam !== null;
+}
 let seenPhase = match.phase;
 let cowUntil = 0;
 let cowId: number | null = null;
@@ -793,29 +1029,67 @@ function paintTeamPick() {
 }
 
 function pickTeam(team: Team) {
-  prefs.team = team;
-  savePrefs();
-  if (net.role === "client") {
-    net.sendEvent({ kind: "joinTeam", team, name: prefs.name, skin: prefs.skin, look: accountLook() || packLook(prefs.look), playerKey: accountKey() || prefs.playerKey });
+  sendJoinTeam(team);
+  if (onJoinScreen() || (document.body.classList.contains("joined") && !document.body.classList.contains("started") && !document.body.classList.contains("spectating"))) {
+    beginGunStep();
   }
-  paintTeamPick();
 }
 
-function fillGunRow(sel: string, ids: SecondaryId[], on: SecondaryId, pick: (id: SecondaryId) => void) {
+function gunPane(kind: "sight" | "inspect", id: SecondaryId) {
+  const pane = document.createElement("span");
+  pane.className = "gun-pane";
+  const label = document.createElement("span");
+  label.className = "gun-pane-label";
+  label.textContent = kind === "inspect" ? "Gun" : id !== "knife" && isRifleId(id) && RIFLES[id].glass ? "Scope" : "Sights";
+  const stage = document.createElement("span");
+  stage.className = "gun-pane-stage";
+  const canvas = document.createElement("canvas");
+  canvas.dataset.preview = kind;
+  stage.append(canvas);
+  if (kind === "sight" && id !== "knife" && isRifleId(id) && RIFLES[id].glass) {
+    const glass = document.createElement("div");
+    glass.className = "gp-glass";
+    glass.setAttribute("aria-hidden", "true");
+    glass.innerHTML =
+      '<div class="gp-shade"></div><div class="gp-ring"></div><div class="gp-reticle"><span class="gp-bar gp-bar-s"></span><span class="gp-bar gp-bar-l"></span><span class="gp-bar gp-bar-r"></span></div>';
+    stage.append(glass);
+  }
+  pane.append(label, stage);
+  return pane;
+}
+
+function fillGunRow(sel: string, ids: SecondaryId[], selected: readonly SecondaryId[], pick: (id: SecondaryId) => void) {
   const root = document.querySelector(sel);
   if (!root) return;
   root.replaceChildren();
   for (const id of ids) {
     const b = document.createElement("button");
     b.type = "button";
-    b.classList.toggle("on", id === on);
+    b.className = "gun-card";
+    b.dataset.gun = id;
+    const on = selected.includes(id);
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    const head = document.createElement("span");
+    head.className = "gun-card-head";
     const name = document.createElement("span");
     name.className = "gun-name";
     name.textContent = gunName(id);
+    head.append(name);
+    if (on) {
+      const tag = document.createElement("span");
+      tag.className = "gun-selected";
+      tag.textContent = "Selected";
+      head.append(tag);
+    }
     const blurb = document.createElement("span");
     blurb.className = "gun-blurb";
     blurb.textContent = GUN_BLURB[id];
-    b.append(name, blurb);
+    const views = document.createElement("span");
+    views.className = id === "knife" ? "gun-views solo" : "gun-views";
+    if (id !== "knife") views.append(gunPane("sight", id));
+    views.append(gunPane("inspect", id));
+    b.append(head, blurb, views);
     b.addEventListener("click", (e) => {
       e.stopPropagation();
       pick(id);
@@ -824,21 +1098,34 @@ function fillGunRow(sel: string, ids: SecondaryId[], on: SecondaryId, pick: (id:
   }
 }
 
+function toggleGunPick(id: SecondaryId) {
+  if (pickedGuns.includes(id)) pickedGuns = pickedGuns.filter((g) => g !== id);
+  else if (pickedGuns.length < 2) pickedGuns = [...pickedGuns, id];
+  else return;
+  paintLoadout();
+  tryEnterFromLoadout();
+}
+
+function tryEnterFromLoadout() {
+  const packed = loadoutFromPicks(pickedGuns);
+  if (!packed) return;
+  prefs.loadout = packed;
+  savePrefs();
+  enterPlay();
+}
+
 function paintLoadout() {
-  const loadout = parseLoadout(prefs.loadout);
-  prefs.loadout = loadout;
-  fillGunRow("#loadout-primary", PRIMARY_IDS, loadout.primary, (id) => {
-    if (!isRifleId(id)) return;
-    prefs.loadout.primary = id;
-    if (prefs.loadout.secondary === id) prefs.loadout.secondary = "knife";
-    savePrefs();
-    paintLoadout();
-  });
-  fillGunRow("#loadout-secondary", secondaryChoices(loadout.primary), loadout.secondary, (id) => {
-    prefs.loadout.secondary = id;
-    savePrefs();
-    paintLoadout();
-  });
+  const hint = document.querySelector("#loadout-hint");
+  if (hint) {
+    hint.textContent =
+      pickedGuns.length >= 2
+        ? "Deploying"
+        : pickedGuns.length === 1
+          ? "Select one more"
+          : "Select two weapons";
+  }
+  fillGunRow("#loadout-picks", LOADOUT_IDS, pickedGuns, toggleGunPick);
+  syncGunPreviews(document.querySelector("#join-loadout"));
 }
 
 function switchLocalTeam(team: Team) {
@@ -962,6 +1249,7 @@ function afterMapLoad() {
     if (!g.parent) scene.add(g);
     g.visible = true;
   }
+  lightViewmodels();
 }
 
 function specForStudioId(id: string): LayoutSpec | null {
@@ -1055,10 +1343,11 @@ function studioRecord() {
   studio.redo = [];
 }
 
-function studioApply(next: LayoutSpec, opts?: { record?: boolean; checkpoint?: boolean }) {
+function studioApply(next: LayoutSpec, opts?: { record?: boolean; checkpoint?: boolean; sels?: StudioItem[] }) {
   if (next === studio.spec) return false;
   if (opts?.record !== false) studioRecord();
   persistSpec(next, opts?.checkpoint);
+  if (opts?.sels) studio.sels = opts.sels;
   rebuildStudio();
   paintStudio();
   return true;
@@ -1218,8 +1507,14 @@ function paintStudio() {
   fillStudioLists();
   const build = document.querySelector<HTMLElement>("#studio-building");
   const bi = studioBuildingIndex(studio.sels);
+  const pi = studioPartitionIndex(studio.sels);
   const b = bi >= 0 ? studio.spec.buildings?.[bi] : undefined;
-  if (build) build.hidden = !b;
+  const part = pi >= 0 ? studio.spec.partitions?.[pi] : undefined;
+  if (build) build.hidden = (!b && !part) || studio.tool === "ramp";
+  const kicker = document.querySelector("#studio-building-kicker");
+  if (kicker) kicker.textContent = part && !b ? "Wall" : "Building";
+  const buildingOnly = document.querySelector<HTMLElement>("#studio-building-only");
+  if (buildingOnly) buildingOnly.hidden = !b;
   if (b) {
     const floors = buildingFloors(b);
     const n = document.querySelector("#studio-storeys");
@@ -1231,6 +1526,30 @@ function paintStudio() {
     const interior = buildingInterior(b);
     document.querySelector("#studio-interior-floors")?.classList.toggle("on", interior === "floors");
     document.querySelector("#studio-interior-empty")?.classList.toggle("on", interior === "empty");
+    const roof = buildingHasRoof(b);
+    document.querySelector("#studio-roof")?.classList.toggle("on", roof);
+    document.querySelector("#studio-open")?.classList.toggle("on", !roof);
+  } else if (part) {
+    const floors = partitionFloors(part);
+    const n = document.querySelector("#studio-storeys");
+    if (n) n.textContent = String(floors);
+    const sub = document.querySelector<HTMLButtonElement>("#studio-storeys-sub");
+    const add = document.querySelector<HTMLButtonElement>("#studio-storeys-add");
+    if (sub) sub.disabled = floors <= 1;
+    if (add) add.disabled = floors >= 10;
+  }
+  const rampPanel = document.querySelector<HTMLElement>("#studio-ramp");
+  const ri = studioRampIndex(studio.sels, studio.spec, studio.tool);
+  const ramp = ri >= 0 ? studio.spec.ramps?.[ri] : undefined;
+  if (rampPanel) rampPanel.hidden = studio.tool !== "ramp" && !ramp;
+  if (ramp) {
+    const riseEl = document.querySelector("#studio-rise");
+    if (riseEl) riseEl.textContent = rampRise(ramp).toFixed(1);
+    const lowEl = document.querySelector("#studio-low");
+    if (lowEl) lowEl.textContent = String(rampLow(ramp));
+    for (const dir of ["n", "s", "e", "w"] as const) {
+      document.querySelector(`#studio-ramp-${dir}`)?.classList.toggle("on", ramp.dir === dir);
+    }
   }
   const areaPanel = document.querySelector<HTMLElement>("#studio-area");
   const ai = studioAreaIndex(studio.sels);
@@ -1242,7 +1561,11 @@ function paintStudio() {
   if (hint) {
     hint.textContent = studio.walk
       ? "WASD move · click to place any tool except Building · U cuts one square · Esc orbit"
-      : "Drag the yellow peg to walk there · Middle-drag pans · Shift-click or drag-box to multi-select · Knobs resize · Ctrl+Z undo";
+      : studio.tool === "siteA" || studio.tool === "siteB"
+        ? "Paint any shape · click adds a cell · drag adds a rect · erase punches · gold outline in play"
+        : studio.tool === "ramp"
+          ? "Drag a slope · last corner is the high end · Rise/Low slants the ground · N S E W or Rotate after you grab it"
+        : "Drag the yellow peg to walk there · Middle-drag pans · Shift-click or drag-box to multi-select · Knobs resize · Ctrl+Z undo";
   }
   const status = document.querySelector("#studio-status");
   const lot = studio.spec.bounds;
@@ -1345,24 +1668,63 @@ function commitLook() {
   refreshMeleeView();
 }
 
+function fillMeshSelect(sel: HTMLSelectElement) {
+  sel.replaceChildren();
+  for (const s of MESH_STYLES) {
+    const o = document.createElement("option");
+    o.value = s.id;
+    o.textContent = s.label;
+    sel.append(o);
+  }
+  sel.value = meshStyle.current;
+}
+
+function applyMeshChoice(id: string) {
+  const next = parseMeshId(id);
+  if (!next) return;
+  meshStyle.current = next;
+  prefs.meshStyle = next;
+  savePrefs();
+  clearLookThumbs();
+  dressLockerPawn();
+  paintLocker();
+  rebuildPawns();
+  const adminSel = document.querySelector<HTMLSelectElement>("#admin-mesh");
+  if (adminSel) adminSel.value = next;
+}
+
 function paintLocker() {
-  const panel = document.querySelector<HTMLElement>("#locker");
-  if (panel) panel.hidden = !locker.on;
+  const pip = document.querySelector<HTMLElement>("#locker-pip");
+  if (pip) {
+    const show = locker.on && settingsSection === "model";
+    pip.hidden = !show;
+    pip.setAttribute("aria-hidden", show ? "false" : "true");
+  }
+  document.body.classList.toggle("onboarding", false);
   const nameEl = document.querySelector<HTMLInputElement>("#locker-name");
   if (nameEl && nameEl !== document.activeElement) nameEl.value = prefs.name;
   const secs = document.querySelector("#locker-secs");
   if (secs && !secs.childElementCount) {
-    for (const slot of LOOK_SLOTS) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.dataset.slot = slot.key;
-      b.textContent = slot.label;
-      b.addEventListener("click", (e) => {
-        e.stopPropagation();
-        locker.slot = slot.key;
-        paintLocker();
-      });
-      secs.append(b);
+    // One continuous list with light category labels — not three chunky sections.
+    for (const group of LOOK_GROUPS) {
+      const div = document.createElement("p");
+      div.className = "locker-secs-div";
+      div.textContent = group.title;
+      secs.append(div);
+      for (const key of group.keys) {
+        const slot = LOOK_SLOTS.find((s) => s.key === key);
+        if (!slot) continue;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.dataset.slot = slot.key;
+        b.textContent = slot.label;
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          locker.slot = slot.key;
+          paintLocker();
+        });
+        secs.append(b);
+      }
     }
   }
   secs?.querySelectorAll<HTMLButtonElement>("button").forEach((b) => {
@@ -1371,7 +1733,8 @@ function paintLocker() {
   const slot = LOOK_SLOTS.find((s) => s.key === locker.slot) ?? LOOK_SLOTS[0]!;
   const hint = document.querySelector("#locker-slot-hint");
   if (hint) {
-    const cam = slot.view === "melee" ? "Held melee" : slot.view === "body" ? "Full body" : "Head and shoulders";
+    const cam =
+      slot.view === "melee" ? "Detail · held melee" : slot.view === "body" ? "Detail · kit part" : "Detail · head";
     const rule =
       slot.key === "hair" || slot.key === "hat"
         ? " · Only buzz fits under a hat"
@@ -1380,16 +1743,34 @@ function paintLocker() {
           : "";
     hint.textContent = `${slot.label} · ${cam}${rule}`;
   }
+  const meshSel = document.querySelector<HTMLSelectElement>("#locker-mesh");
+  if (meshSel) {
+    if (!meshSel.childElementCount) fillMeshSelect(meshSel);
+    meshSel.value = meshStyle.current;
+  }
+  const meshBlurb = document.querySelector("#locker-mesh-blurb");
+  if (meshBlurb) {
+    const row = MESH_STYLES.find((s) => s.id === meshStyle.current);
+    meshBlurb.textContent = row?.blurb ?? "";
+  }
   const opts = document.querySelector("#locker-opts");
   if (opts) {
     opts.replaceChildren();
     for (const opt of slot.options) {
       const b = document.createElement("button");
       b.type = "button";
+      b.className = "locker-opt-tile";
       b.dataset.slot = slot.key;
       b.dataset.id = opt.id;
       b.title = opt.blurb;
-      b.textContent = opt.label;
+      b.setAttribute("aria-label", opt.label);
+      const img = document.createElement("img");
+      img.alt = "";
+      img.draggable = false;
+      img.src = lookOptionThumb(locker.team, prefs.look, slot.key, opt.id);
+      const label = document.createElement("span");
+      label.textContent = opt.label;
+      b.append(img, label);
       b.classList.toggle("on", opt.id === prefs.look[slot.key]);
       b.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -1408,16 +1789,19 @@ function paintLocker() {
   paintIdentity();
   const title = document.querySelector("#start-title");
   const blurb = document.querySelector("#start-blurb");
-  if (title) title.textContent = locker.on ? "Player" : "Servers";
+  const saveBtn = document.querySelector<HTMLButtonElement>("#locker-save-look");
+  if (saveBtn) saveBtn.textContent = "Save character";
+  if (title) title.textContent = locker.on ? "Preferences" : "Home";
   if (blurb) {
     blurb.textContent = locker.on
-      ? "Pick a slot. Close-up for the head, full body for kit. Ember and Stone colors apply when you join."
+      ? "Detail view of the part you edit · full body on the right."
       : "Pick a match. Ember plants the Wire. First to six.";
   }
 }
 
 function dressLockerPawn() {
   pawnStyle.current = "limbs";
+  meshStyle.current = prefs.meshStyle;
   buildPawn(lockerPawn, locker.team, 0, prefs.look);
   const held = makeMelee(prefs.look.melee);
   held.scale.setScalar(4.2);
@@ -1429,16 +1813,11 @@ function dressLockerPawn() {
 }
 
 function lockerCamTarget() {
-  const view = lookView(locker.slot);
-  if (view === "melee") {
-    return { dist: 2.05 * locker.zoom, aimY: 1.08, fov: 38 };
-  }
-  const portrait = view === "portrait";
-  const base = portrait ? 1.62 : 3.55;
+  const base = lookDetailCam(locker.slot);
   return {
-    dist: base * locker.zoom,
-    aimY: portrait ? 1.52 : 0.92,
-    fov: portrait ? 34 : 42,
+    dist: base.dist * locker.zoom,
+    aimY: base.aimY,
+    fov: base.fov,
   };
 }
 
@@ -1450,10 +1829,69 @@ function applyLockerCam() {
     dist * Math.cos(phi) * Math.sin(theta),
   );
   camera.lookAt(0, aimY, 0);
-  camera.fov = innerWidth <= 760 ? fov * 1.75 : fov;
+  camera.fov = fov;
   camera.near = 0.12;
   camera.far = 80;
   camera.updateProjectionMatrix();
+}
+
+function applyLockerBodyCam() {
+  const body = lookBodyCam();
+  const dist = body.dist * Math.min(1.15, Math.max(0.85, locker.zoom));
+  const { theta, phi } = locker;
+  lockerBodyCam.position.set(
+    dist * Math.sin(theta) * Math.sin(phi),
+    body.aimY + dist * Math.cos(theta),
+    dist * Math.sin(theta) * Math.cos(phi),
+  );
+  lockerBodyCam.lookAt(0, body.aimY, 0);
+  lockerBodyCam.fov = body.fov;
+  lockerBodyCam.near = 0.12;
+  lockerBodyCam.far = 80;
+}
+
+function lockerStageRect(el: HTMLElement | null) {
+  if (!el || el.hidden) return null;
+  const rect = el.getBoundingClientRect();
+  if (rect.width < 8 || rect.height < 8) return null;
+  const dpr = renderer.getPixelRatio();
+  return {
+    cssW: rect.width,
+    cssH: rect.height,
+    x: Math.floor(rect.left * dpr),
+    y: Math.floor((innerHeight - rect.bottom) * dpr),
+    w: Math.max(1, Math.floor(rect.width * dpr)),
+    h: Math.max(1, Math.floor(rect.height * dpr)),
+  };
+}
+
+function renderLockerStage(
+  el: HTMLElement | null,
+  cam: THREE.PerspectiveCamera,
+  place: () => void,
+) {
+  const stage = lockerStageRect(el);
+  if (!stage) return;
+  place();
+  cam.aspect = stage.cssW / stage.cssH;
+  cam.updateProjectionMatrix();
+  const full = new THREE.Vector2();
+  renderer.getDrawingBufferSize(full);
+  renderer.clearDepth();
+  renderer.setScissorTest(true);
+  renderer.setScissor(stage.x, stage.y, stage.w, stage.h);
+  renderer.setViewport(stage.x, stage.y, stage.w, stage.h);
+  renderer.render(scene, cam);
+  renderer.setScissorTest(false);
+  renderer.setViewport(0, 0, full.x, full.y);
+}
+
+function renderLockerDetail() {
+  renderLockerStage(document.querySelector("#locker-detail-stage"), camera, applyLockerCam);
+}
+
+function renderLockerPip() {
+  renderLockerStage(document.querySelector("#locker-pip"), lockerBodyCam, applyLockerBodyCam);
 }
 
 function rebuildLocker() {
@@ -1465,6 +1903,12 @@ function rebuildLocker() {
   sun.position.set(3.4, 9, -5);
   sun.castShadow = true;
   scene.add(sun);
+  const fill = new THREE.DirectionalLight(0xb0c0d4, 0.55);
+  fill.position.set(-4, 3.4, -2.5);
+  scene.add(fill);
+  const rim = new THREE.DirectionalLight(0xd8c8a8, 0.35);
+  rim.position.set(0.5, 2.2, -5);
+  scene.add(rim);
   const floor = new THREE.Mesh(
     new THREE.CircleGeometry(7, 40),
     new THREE.MeshStandardMaterial({ color: 0x394b70, roughness: 0.92, metalness: 0.04 }),
@@ -1481,32 +1925,86 @@ function rebuildLocker() {
   applyLockerCam();
 }
 
-function enterLocker() {
+
+let settingsSection: "player" | "model" | "crosshair" | "controls" = "player";
+
+function showSettingsSection(section: typeof settingsSection) {
+  settingsSection = section;
+  document.querySelectorAll<HTMLButtonElement>(".settings-nav-btn").forEach((b) => {
+    b.classList.toggle("on", b.dataset.settingsSection === section);
+  });
+  document.querySelectorAll<HTMLElement>(".settings-pane").forEach((pane) => {
+    const on = pane.dataset.settingsPane === section;
+    pane.classList.toggle("on", on);
+    pane.hidden = !on;
+  });
+  const wantModel = section === "model";
+  document.body.classList.toggle("settings-model", wantModel);
+  document.body.classList.toggle("locker", wantModel);
+  if (wantModel) {
+    if (!locker.on) {
+      locker.on = true;
+      locker.dragging = false;
+      locker.team = prefs.team ?? "ember";
+      // 3/4 view, locked until drag — no auto-spin haze.
+      locker.phi = Math.PI * 0.92;
+      locker.theta = 1.47;
+      locker.zoom = 1;
+      rebuildLocker();
+    }
+    paintLocker();
+  } else if (locker.on) {
+    locker.dragging = false;
+    lockerPawn.visible = false;
+    document.body.classList.remove("locker-drag", "locker");
+    const pip = document.querySelector<HTMLElement>("#locker-pip");
+    if (pip) pip.hidden = true;
+    // Keep settings open; drop the character stage until Model is selected again.
+    locker.on = false;
+    camera.near = 0.05;
+    camera.far = 85;
+    camera.fov = 90;
+    camera.updateProjectionMatrix();
+    if (!studio.on && !inServerSession()) loadMap(mapId, true);
+  }
+}
+
+function enterSettings() {
   if (studio.on) leaveStudio();
   stopReel();
   document.body.classList.remove("bestplay");
-  locker.on = true;
+  if (!document.body.classList.contains("joined")) hideJoinTeam();
+  locker.onboarding = false;
   locker.dragging = false;
-  locker.team = prefs.team ?? "ember";
-  hideJoinTeam();
-  document.body.classList.add("locker");
-  document.body.classList.remove("settings");
-  rebuildLocker();
-  paintLocker();
+  document.body.classList.add("settings");
+  document.body.classList.remove("onboarding", "locker", "locker-drag", "settings-model");
+  const settings = document.querySelector<HTMLElement>("#settings");
+  if (settings) settings.hidden = false;
+  showSettingsSection("player");
   document.exitPointerLock();
 }
 
+function enterLocker(_opts?: { onboarding?: boolean }) {
+  enterSettings();
+}
+
 function leaveLocker(reload = true) {
+  closeStatsPage();
   locker.on = false;
+  locker.onboarding = false;
   locker.dragging = false;
   lockerPawn.visible = false;
-  document.body.classList.remove("locker", "locker-drag");
+  document.body.classList.remove("locker", "locker-drag", "onboarding", "settings", "settings-model");
+  const settings = document.querySelector<HTMLElement>("#settings");
+  if (settings) settings.hidden = true;
+  const pip = document.querySelector<HTMLElement>("#locker-pip");
+  if (pip) pip.hidden = true;
   paintLocker();
   camera.near = 0.05;
   camera.far = 85;
   camera.fov = 90;
   camera.updateProjectionMatrix();
-  if (reload && !studio.on) loadMap(mapId, true);
+  if (reload && !studio.on && !inServerSession()) loadMap(mapId, true);
 }
 
 function walkSpawn() {
@@ -1523,7 +2021,7 @@ function walkSpawn() {
   return { x: minX + 4, z: cz };
 }
 
-function enterWalkAt(x: number, z: number) {
+function enterWalkAt(x: number, z: number, y?: number) {
   studio.walk = true;
   studio.painting = false;
   studio.orbiting = false;
@@ -1534,7 +2032,7 @@ function enterWalkAt(x: number, z: number) {
   if (!walkKeepsTool(studio.tool)) setStudioTool(studio.lastKit);
   px = x;
   pz = z;
-  py = interiorYAt(studio.spec, x, z) + 0.08;
+  py = studioStandY(x, z, y ?? 0) + 0.08;
   vy = 0;
   yaw = 0;
   pitch = 0;
@@ -1578,7 +2076,20 @@ function stampOpeningAt(x: number, z: number, y?: number) {
 
 function stampOpening() {
   const ground = studioHit();
-  if (ground) stampOpeningAt(ground.x, ground.z);
+  if (ground) stampOpeningAt(ground.x, ground.z, ground.y);
+}
+
+function placedStudioSel(prev: LayoutSpec, next: LayoutSpec, tool: ToolId): StudioItem[] | undefined {
+  if (tool === "ramp" && (next.ramps?.length ?? 0) > (prev.ramps?.length ?? 0)) {
+    return [{ kind: "ramp", i: next.ramps!.length - 1 }];
+  }
+  if (tool === "building" && (next.buildings?.length ?? 0) > (prev.buildings?.length ?? 0)) {
+    return [{ kind: "building", i: next.buildings!.length - 1 }];
+  }
+  if (tool === "wall" && (next.partitions?.length ?? 0) > (prev.partitions?.length ?? 0)) {
+    return [{ kind: "partition", i: next.partitions!.length - 1 }];
+  }
+  return [];
 }
 
 function finishStudioDrag() {
@@ -1590,7 +2101,7 @@ function finishStudioDrag() {
   if (drag?.mode === "peg") {
     studioPeg.visible = false;
     const hit = studioHit();
-    if (hit) enterWalkAt(hit.x, hit.z);
+    if (hit) enterWalkAt(hit.x, hit.z, hit.y);
     else paintStudio();
     return;
   }
@@ -1608,7 +2119,7 @@ function finishStudioDrag() {
     const d = Math.abs(drag.z1 - drag.z0);
     let next = studio.spec;
     const dragged = w >= GRID || d >= GRID;
-    if (studio.tool === "wall" || studio.tool === "floor" || studio.tool === "building" || studio.tool === "area") {
+    if (isRectTool(studio.tool)) {
       if (dragged) next = placeBuildingRect(studio.spec, drag.x0, drag.z0, drag.x1, drag.z1, studio.tool, studio.faceYaw, drag.y, studioCallName());
       else next = place(studio.spec, studio.tool, drag.x0, drag.z0, { yaw: studio.faceYaw, y: drag.y, name: studioCallName() });
     } else {
@@ -1621,7 +2132,8 @@ function finishStudioDrag() {
       studio.spec = base;
       studio.base = null;
     }
-    studioApply(next);
+    const prev = studio.spec;
+    studioApply(next, { sels: placedStudioSel(prev, next, studio.tool) });
     const status = document.querySelector("#studio-status");
     if (status) status.textContent = `placed ${studio.tool}`;
     return;
@@ -1636,9 +2148,43 @@ function finishStudioDrag() {
   paintStudio();
 }
 
+function studioStandY(x: number, z: number, hintY = 0) {
+  const top = surfaceAt(studio.spec, x, z);
+  if (hintY >= top - 0.35) return top;
+  return interiorYAt(studio.spec, x, z, hintY);
+}
+
+function studioStampY(x: number, z: number) {
+  return studio.walk ? studioStandY(x, z, py) : surfaceAt(studio.spec, x, z);
+}
+
+function studioLookDir() {
+  return new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+}
+
+function studioWalkHit() {
+  return pickWorld(camera.position, studioLookDir(), world.colliders);
+}
+
 function studioHit() {
   const ndc = canvasNdc(canvas, studio.mx, studio.my);
-  return pickGround(camera, ndc.x, ndc.y);
+  const wantKnobs = studio.drag?.mode === "resize" || studio.tool === "select" || studio.tool === "building";
+  if (wantKnobs && studio.drag?.mode === "resize" && studio.drag.item) {
+    const p = pickAtY(camera, ndc.x, ndc.y, resizePickY(studio.spec, studio.drag.item));
+    if (p) return p;
+  }
+  if (wantKnobs) {
+    for (const sel of studio.sels) {
+      const p = pickAtY(camera, ndc.x, ndc.y, resizePickY(studio.spec, sel));
+      if (p && pickResizeHandle(studio.spec, sel, p.x, p.z)) return p;
+    }
+  }
+  if (studio.drag?.mode === "move") {
+    const p = pickAtY(camera, ndc.x, ndc.y, studio.drag.y);
+    if (p) return p;
+  }
+  const ray = cameraRay(camera, ndc.x, ndc.y);
+  return pickWorld(ray.origin, ray.dir, world.colliders);
 }
 
 function stampEraseAt(x: number, z: number) {
@@ -1671,7 +2217,7 @@ function stampStudio() {
   studioApply(
     place(studio.spec, studio.tool, gx, gz, {
       yaw: studio.faceYaw,
-      y: surfaceAt(studio.spec, gx, gz),
+      y: studioStampY(gx, gz),
     }),
   );
   const status = document.querySelector("#studio-status");
@@ -1679,7 +2225,7 @@ function stampStudio() {
 }
 
 function stampWalkAccessory() {
-  const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  const dir = studioLookDir();
   if (isOpeningTool(studio.tool)) {
     const wall = pickBuildingWall(studio.spec, camera.position, dir);
     const status = document.querySelector("#studio-status");
@@ -1691,22 +2237,25 @@ function stampWalkAccessory() {
     if (status) status.textContent = `placed ${studio.tool}`;
     return;
   }
-  const hit = aimGround(camera.position, dir);
-  if (!hit) return;
+  const hit = studioWalkHit();
   if (studio.tool === "erase") {
+    if (!hit) return;
     stampEraseAt(hit.x, hit.z);
     return;
   }
   if (studio.tool === "select" || studio.tool === "building") return;
-  const gx = snap(hit.x);
-  const gz = snap(hit.z);
-  const y = surfaceAt(studio.spec, gx, gz);
+  const wall = studio.tool === "cut" ? pickBuildingWall(studio.spec, camera.position, dir) : null;
+  if (!hit && !wall) return;
+  const gx = snap(wall ? wall.x : hit!.x);
+  const gz = snap(wall ? wall.z : hit!.z);
+  const y = studioStampY(gx, gz);
   const status = document.querySelector("#studio-status");
   if (studio.tool === "cut") {
     studioApply(place(studio.spec, "cut", gx, gz));
     if (status) status.textContent = "placed cut";
     return;
   }
+  if (!hit) return;
   if (studio.tool === "floor") {
     const fit = snapFloor(studio.spec, gx, gz, gx, gz, y);
     studioApply(place(studio.spec, "floor", fit.x, fit.z, { bw: fit.w, bd: fit.d, y: fit.y }));
@@ -1816,6 +2365,7 @@ function returnToStudio() {
 
 function rebuildPawns() {
   pawnStyle.current = rules.classicPawn ? "classic" : "limbs";
+  meshStyle.current = prefs.meshStyle;
   for (const b of bots) refillBotPawn(b);
   const youTeam = slotById(match, playerId)?.team ?? "ember";
   const gfig = buildPawn(ghost, youTeam, playerId, prefs.look);
@@ -1861,6 +2411,9 @@ bindAdmin({
     pawnStyle.current = classic ? "classic" : "limbs";
     rebuildPawns();
   },
+  onMeshStyle: (id) => {
+    applyMeshChoice(id);
+  },
   onRules: () => {
     net.sendEvent({
       kind: "rules",
@@ -1872,18 +2425,23 @@ bindAdmin({
   },
 });
 
-bindIdentity({
+setIdentityHandlers({
   onChange() {
     setNetName(prefs.name);
     setNetSkin(prefs.skin);
     setNetLook(accountLook() || packLook(prefs.look));
     setNetPlayerKey(accountKey() || prefs.playerKey);
     paintLocker();
+    paintStatsChrome();
+    if (!accountKey() && statsPageOpen()) closeStatsPage();
+    else if (statsPageOpen()) void paintStatsPage();
   },
   onRegistered() {
-    enterLocker();
+    enterSettings();
+    showSettingsSection("model");
   },
 });
+paintStatsChrome();
 
 {
   const titleEl = document.querySelector<HTMLInputElement>("#studio-title")!;
@@ -1923,13 +2481,36 @@ bindIdentity({
     e.stopPropagation();
     enterStudio();
   });
-  document.querySelector("#home-locker")?.addEventListener("click", (e) => {
+  document.querySelector("#home-stats")?.addEventListener("click", (e) => {
     e.stopPropagation();
-    enterLocker();
+    if (!accountKey()) {
+      openLogin();
+      return;
+    }
+    closeLogin();
+    closeRegister();
+    if (document.body.classList.contains("settings")) leaveLocker(false);
+    openStatsPage();
   });
-  document.querySelector("#locker-back")?.addEventListener("click", (e) => {
+  document.querySelector("#stats-back")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeStatsPage();
+  });
+  document.querySelector("#settings-back")?.addEventListener("click", (e) => {
     e.stopPropagation();
     leaveLocker();
+  });
+  document.querySelector(".settings-nav")?.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(".settings-nav-btn");
+    const section = btn?.dataset.settingsSection;
+    if (!btn || !section) return;
+    e.stopPropagation();
+    if (section === "player" || section === "model" || section === "crosshair" || section === "controls") {
+      showSettingsSection(section);
+    }
+  });
+  document.querySelector("#locker-save-look")?.addEventListener("click", (e) => {
+    e.stopPropagation();
   });
   document.querySelector("#locker-name")?.addEventListener("input", (e) => {
     const el = e.currentTarget as HTMLInputElement;
@@ -1938,8 +2519,6 @@ bindIdentity({
     if (you) you.name = displayName(prefs.name);
     setNetName(prefs.name);
     savePrefs();
-    const setName = document.querySelector<HTMLInputElement>("#set-name");
-    if (setName) setName.value = prefs.name;
   });
   document.querySelector("#locker-sides")?.addEventListener("click", (e) => {
     const b = (e.target as HTMLElement | null)?.closest("button");
@@ -1947,10 +2526,15 @@ bindIdentity({
     if (side !== "ember" && side !== "stone") return;
     e.stopPropagation();
     locker.team = side;
+    clearLookThumbs();
     dressLockerPawn();
     paintLocker();
   });
-  document.querySelector("#locker")?.addEventListener("mousedown", (e) => e.stopPropagation());
+  document.querySelector("#locker-mesh")?.addEventListener("change", (e) => {
+    e.stopPropagation();
+    applyMeshChoice((e.currentTarget as HTMLSelectElement).value);
+  });
+  document.querySelector("#settings")?.addEventListener("mousedown", (e) => e.stopPropagation());
   document.querySelector("#studio-turn")?.addEventListener("click", (e) => {
     e.stopPropagation();
     studio.faceYaw = turnYaw(studio.faceYaw);
@@ -1976,22 +2560,80 @@ bindIdentity({
   document.querySelector("#studio-storeys-sub")?.addEventListener("click", (e) => {
     e.stopPropagation();
     const i = studioBuildingIndex(studio.sels);
-    if (i >= 0) studioApply(bumpBuildingStoreys(studio.spec, i, -1));
+    if (i >= 0) {
+      studioApply(bumpBuildingStoreys(studio.spec, i, -1));
+      return;
+    }
+    const p = studioPartitionIndex(studio.sels);
+    if (p >= 0) studioApply(bumpPartitionStoreys(studio.spec, p, -1));
   });
   document.querySelector("#studio-storeys-add")?.addEventListener("click", (e) => {
     e.stopPropagation();
     const i = studioBuildingIndex(studio.sels);
-    if (i >= 0) studioApply(bumpBuildingStoreys(studio.spec, i, 1));
+    if (i >= 0) {
+      studioApply(bumpBuildingStoreys(studio.spec, i, 1));
+      return;
+    }
+    const p = studioPartitionIndex(studio.sels);
+    if (p >= 0) studioApply(bumpPartitionStoreys(studio.spec, p, 1));
   });
   document.querySelector("#studio-interior-floors")?.addEventListener("click", (e) => {
     e.stopPropagation();
     const i = studioBuildingIndex(studio.sels);
     if (i >= 0) studioApply(setBuildingInterior(studio.spec, i, "floors"));
   });
+  document.querySelector("#studio-rotate")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const i = studioBuildingIndex(studio.sels);
+    if (i >= 0) studioApply(rotateBuilding(studio.spec, i, 1));
+  });
   document.querySelector("#studio-interior-empty")?.addEventListener("click", (e) => {
     e.stopPropagation();
     const i = studioBuildingIndex(studio.sels);
     if (i >= 0) studioApply(setBuildingInterior(studio.spec, i, "empty"));
+  });
+  document.querySelector("#studio-roof")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const i = studioBuildingIndex(studio.sels);
+    if (i >= 0) studioApply(setBuildingRoof(studio.spec, i, true));
+  });
+  document.querySelector("#studio-open")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const i = studioBuildingIndex(studio.sels);
+    if (i >= 0) studioApply(setBuildingRoof(studio.spec, i, false));
+  });
+  document.querySelector("#studio-rise-sub")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const i = studioRampIndex(studio.sels, studio.spec, studio.tool);
+    if (i >= 0) studioApply(bumpRampRise(studio.spec, i, -0.5));
+  });
+  document.querySelector("#studio-rise-add")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const i = studioRampIndex(studio.sels, studio.spec, studio.tool);
+    if (i >= 0) studioApply(bumpRampRise(studio.spec, i, 0.5));
+  });
+  document.querySelector("#studio-low-sub")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const i = studioRampIndex(studio.sels, studio.spec, studio.tool);
+    if (i >= 0) studioApply(bumpRampLow(studio.spec, i, -0.5));
+  });
+  document.querySelector("#studio-low-add")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const i = studioRampIndex(studio.sels, studio.spec, studio.tool);
+    if (i >= 0) studioApply(bumpRampLow(studio.spec, i, 0.5));
+  });
+  document.querySelector("#studio-ramp")?.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement | null)?.closest("button[data-dir]");
+    const dir = btn?.getAttribute("data-dir");
+    if (dir !== "n" && dir !== "s" && dir !== "e" && dir !== "w") return;
+    e.stopPropagation();
+    const i = studioRampIndex(studio.sels, studio.spec, studio.tool);
+    if (i >= 0) studioApply(setRampDir(studio.spec, i, dir));
+  });
+  document.querySelector("#studio-ramp-rotate")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const i = studioRampIndex(studio.sels, studio.spec, studio.tool);
+    if (i >= 0) studioApply(rotateRamp(studio.spec, i, 1));
   });
   document.querySelector("#studio-area-name")?.addEventListener("input", (e) => {
     const el = e.currentTarget as HTMLInputElement;
@@ -2021,7 +2663,7 @@ bindIdentity({
     const hit = studioHit();
     if (hit) {
       studioPeg.visible = true;
-      studioPeg.position.set(hit.x, interiorYAt(studio.spec, hit.x, hit.z) + 0.02, hit.z);
+      studioPeg.position.set(hit.x, studioStandY(hit.x, hit.z, hit.y) + 0.02, hit.z);
     }
   });
   document.querySelector("#studio-server")?.addEventListener("click", (e) => {
@@ -2054,14 +2696,35 @@ const camera = new THREE.PerspectiveCamera(90, innerWidth / innerHeight, 0.05, 8
 camera.rotation.order = "YXZ";
 scene.add(camera);
 
+const VM_LAYER = 1;
+const VM_FOV = 80;
+const VM_NEAR = 0.02;
+camera.layers.enable(VM_LAYER);
+
+function markViewmodel(obj: THREE.Object3D) {
+  obj.traverse((o) => o.layers.set(VM_LAYER));
+}
+
+function lightViewmodels() {
+  scene.traverse((o) => {
+    if ((o as THREE.Light).isLight) o.layers.enable(VM_LAYER);
+  });
+}
+
+lightViewmodels();
+
 const rifles = {
   kar: makeKar98(),
+  kar2: makeKar98Two(),
   karscope: makeKar98Scoped(),
   mosin: makeMosin(),
 } as const;
-camera.add(rifles.kar.root, rifles.karscope.root, rifles.mosin.root);
-rifles.karscope.root.visible = false;
-rifles.mosin.root.visible = false;
+for (const id of PRIMARY_IDS) {
+  camera.add(rifles[id].root);
+  rifles[id].root.visible = false;
+  markViewmodel(rifles[id].root);
+}
+rifles.kar.root.visible = true;
 
 function liveRifle() {
   return rifles[rifleKind];
@@ -2100,7 +2763,10 @@ function selectLoadoutSlot(slot: 1 | 2 | 3) {
 
 function poseIdleRifles() {
   for (const id of PRIMARY_IDS) {
-    if (id !== rifleKind) poseAmmo(rifles[id], mag, magCap(), 0);
+    if (id !== rifleKind) {
+      poseAmmo(rifles[id], mag, magCap(), 0);
+      poseAdsMask(rifles[id], false);
+    }
   }
 }
 
@@ -2112,6 +2778,7 @@ let knife = makeMelee(prefs.look.melee);
 knife.visible = false;
 poseKnifeRest(knife);
 camera.add(knife);
+markViewmodel(knife);
 
 function refreshMeleeView() {
   const on = knife.visible;
@@ -2126,6 +2793,7 @@ function refreshMeleeView() {
   knife = makeMelee(prefs.look.melee);
   knife.visible = on;
   (parent ?? camera).add(knife);
+  markViewmodel(knife);
   if (knife.visible) poseKnifeRest(knife);
 }
 
@@ -2138,9 +2806,69 @@ nadeView.add(nadeBody);
 nadeView.position.set(0.18, -0.2, -0.2);
 nadeView.visible = false;
 camera.add(nadeView);
+markViewmodel(nadeView);
 
 const arm = makeRightArm();
 camera.add(arm.root);
+markViewmodel(arm.root);
+const leftArm = makeLeftArm();
+camera.add(leftArm.root);
+markViewmodel(leftArm.root);
+
+const vmKey = new THREE.PointLight(0xf2e8d4, 0.7, 1.35);
+vmKey.position.set(-0.14, 0.09, 0.02);
+vmKey.layers.set(VM_LAYER);
+camera.add(vmKey);
+
+function hideArms() {
+  arm.root.visible = false;
+  leftArm.root.visible = false;
+  arm.root.scale.setScalar(1);
+  leftArm.root.scale.setScalar(1);
+  arm.hand.scale.setScalar(1);
+  leftArm.hand.scale.setScalar(1);
+  arm.sleeve.visible = true;
+  arm.forearm.visible = true;
+  leftArm.sleeve.visible = true;
+  leftArm.forearm.visible = true;
+}
+
+function poseHeldHands(
+  hold: RifleView,
+  opts: {
+    aiming: boolean;
+    rifleOn: boolean;
+    boltK: number;
+    knifeOn: boolean;
+    nadeOn: boolean;
+    bash: number;
+  },
+) {
+  const wrap = opts.aiming && opts.rifleOn && !!hold.adsGrip;
+  const handsOn = (opts.rifleOn || opts.knifeOn || opts.nadeOn) && (!opts.aiming || wrap);
+  arm.root.visible = handsOn;
+  leftArm.root.visible = wrap;
+  arm.root.scale.setScalar(1);
+  leftArm.root.scale.setScalar(1);
+  arm.sleeve.visible = !wrap;
+  arm.forearm.visible = !wrap;
+  leftArm.sleeve.visible = !wrap;
+  leftArm.forearm.visible = !wrap;
+  arm.hand.scale.setScalar(wrap ? 0.62 : 1);
+  leftArm.hand.scale.setScalar(wrap ? 0.62 : 1);
+  if (wrap) for (const r of hold.rounds) r.visible = false;
+  if (!handsOn) return;
+  if (opts.knifeOn) {
+    poseArm(arm, knifeWrist(knife), opts.bash * 0.8);
+    leftArm.root.visible = false;
+  } else if (opts.nadeOn) {
+    poseArm(arm, nadeWrist(nadeView));
+    leftArm.root.visible = false;
+  } else if (wrap) {
+    arm.root.visible = false;
+    leftArm.root.visible = false;
+  } else poseArm(arm, rifleWrist(hold, opts.boltK));
+}
 
 const bomb = makeBomb();
 const wirePack = bomb.root;
@@ -2167,6 +2895,7 @@ let diveT = 0;
 let diveVx = 0;
 let diveVz = 0;
 let ads = false;
+let adsMouse = false;
 let leanInput = 0;
 let lean = 0;
 let mag = 5;
@@ -2188,6 +2917,37 @@ let gunKickZ = 0;
 let flashUntil = 0;
 let lastHit = "—";
 let time = 0;
+
+function applyMatchOverviewCam(dt: number) {
+  unframePodiumView(camera);
+  const { minX, maxX, minZ, maxZ } = world.bounds;
+  const cx = (minX + maxX) * 0.5;
+  const cz = (minZ + maxZ) * 0.5;
+  const span = Math.max(maxX - minX, maxZ - minZ);
+  const radius = span * 0.3;
+  const ang = time * 0.12;
+  camera.position.set(cx + Math.sin(ang) * radius, 40, cz + Math.cos(ang) * radius);
+  const look = podiumLookAt(world);
+  camera.lookAt(look.x, look.y, look.z);
+  camera.near = 0.2;
+  camera.far = 400;
+  fov += (62 - fov) * Math.min(1, dt * 4);
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
+}
+
+function applyPodiumCam(dt: number) {
+  const cam = podiumCam(world, time);
+  camera.position.set(cam.x, cam.y, cam.z);
+  camera.lookAt(cam.lookX, cam.lookY, cam.lookZ);
+  camera.near = 0.2;
+  camera.far = 400;
+  fov += (46 - fov) * Math.min(1, dt * 4);
+  camera.fov = fov;
+  framePodiumView(camera, innerWidth, innerHeight);
+  camera.updateProjectionMatrix();
+}
+
 let mouseDown = false;
 const fireQ = emptyQueue();
 let jumpHeld = false;
@@ -2204,6 +2964,7 @@ let boltDur = RIFLES.kar.cycle;
 let throwT = 0;
 let throwDur = 0.4;
 let throwDrop = false;
+let throwHeld: NadeKind | null = null;
 let flashT = 0;
 let stunT = 0;
 let lastMelee = -10;
@@ -2222,6 +2983,7 @@ let audio: AudioContext | null = null;
 
 addEventListener("resize", () => {
   camera.aspect = innerWidth / innerHeight;
+  if (document.body.classList.contains("podium")) framePodiumView(camera, innerWidth, innerHeight);
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
 });
@@ -2232,7 +2994,9 @@ function overlayOpen() {
     document.body.classList.contains("settings") ||
     document.body.classList.contains("podium") ||
     document.body.classList.contains("studio") ||
-    document.body.classList.contains("locker")
+    document.body.classList.contains("locker") ||
+    document.body.classList.contains("paused") ||
+    document.body.classList.contains("choosing")
   );
 }
 
@@ -2248,59 +3012,7 @@ document.querySelector("#join-status")?.addEventListener("click", (e) => {
   if (net.status === "connecting") e.stopPropagation();
 });
 {
-  const list = document.querySelector("#server-list")!;
-  list.addEventListener("click", (e) => e.stopPropagation());
-  const paintServers = async () => {
-    if (net.status === "connecting") {
-      paintJoin();
-      return;
-    }
-    const servers = await fetchServers();
-    list.replaceChildren();
-    if (!servers.length) {
-      const p = document.createElement("p");
-      p.className = "server-empty";
-      p.textContent = "No servers · start the game process";
-      list.append(p);
-      return;
-    }
-    for (const s of servers) {
-      const row = document.createElement("button");
-      row.type = "button";
-      row.className = "server-row";
-      if (!s.online) {
-        row.disabled = true;
-        row.dataset.offline = "1";
-      }
-      const name = document.createElement("span");
-      name.className = "s-name";
-      name.textContent = s.name;
-      const map = document.createElement("span");
-      map.className = "s-map";
-      map.textContent = s.mapTitle;
-      const pop = document.createElement("span");
-      pop.className = "s-pop";
-      pop.textContent = `${s.players}/${s.max}`;
-      const phase = document.createElement("span");
-      phase.className = "s-phase";
-      phase.textContent = s.online ? s.phase : "offline";
-      const join = document.createElement("span");
-      join.className = "s-join";
-      join.textContent = s.online ? "Join" : "Offline";
-      row.append(name, map, pop, phase, join);
-      row.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        joinGame(s.name);
-      });
-      list.append(row);
-    }
-    paintJoin();
-  };
-  void paintServers();
-  refreshServers = paintServers;
-  window.setInterval(() => {
-    void paintServers();
-  }, 2000);
+  setJoinHandler(joinGame);
 
   const fillTeams = (root: Element, onPick?: (team: Team) => void) => {
     root.addEventListener("click", (e) => e.stopPropagation());
@@ -2329,30 +3041,54 @@ document.querySelector("#join-status")?.addEventListener("click", (e) => {
     }
   };
   fillTeams(document.querySelector("#join-team-pick")!, (team) => {
-    pickTeam(team);
-    joinStep = "guns";
-    paintLoadout();
-    paintJoin();
+    prefs.loadout = parseLoadout(prefs.loadout);
+    savePrefs();
+    sendJoinTeam(team);
+    beginGunStep();
   });
   const setTeam = document.querySelector("#set-team");
   if (setTeam) fillTeams(setTeam);
   document.querySelector("#join-loadout")?.addEventListener("click", (e) => e.stopPropagation());
-  document.querySelector("#loadout-go")?.addEventListener("click", (e) => {
+  document.querySelector("#join-spec")?.addEventListener("click", (e) => {
     e.stopPropagation();
-    prefs.loadout = parseLoadout(prefs.loadout);
-    savePrefs();
-    enterPlay();
-    hideJoinTeam();
+    if (net.role !== "client") return;
+    enterSpectate();
   });
   document.querySelector("#join-cancel")?.addEventListener("click", (e) => {
     e.stopPropagation();
-    if (joinStep === "guns" && awaitingTeamPick()) {
+    if (joinStep === "guns") {
+      if (joinReturn === "play" || joinReturn === "spec") {
+        leavePauseToGame();
+        return;
+      }
       joinStep = "team";
       paintJoin();
       return;
     }
+    if (joinReturn === "play" || joinReturn === "spec") {
+      leavePauseToGame();
+      return;
+    }
     leaveToLobby();
   });
+  document.querySelector("#pause")?.addEventListener("mousedown", (e) => e.stopPropagation());
+  document.querySelector("#pause-disconnect")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    leaveToLobby();
+  });
+  document.querySelector("#pause-team")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openChooseTeam(joinReturn);
+  });
+  document.querySelector("#pause-guns")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openChooseGuns(joinReturn === "spec" ? "play" : joinReturn);
+  });
+  document.querySelector("#pause-settings")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    enterSettings();
+  });
+  bindGunPreview();
   const adminMap = document.querySelector<HTMLSelectElement>("#admin-map")!;
   adminMap.addEventListener("change", () => {
     void sendAdminMap(adminMap.value);
@@ -2367,33 +3103,22 @@ canvas.addEventListener("click", () => {
 });
 document.querySelector("#open-settings")!.addEventListener("click", (e) => {
   e.stopPropagation();
-  document.body.classList.add("settings");
-  document.exitPointerLock();
+  if (document.body.classList.contains("settings")) leaveLocker();
+  else enterSettings();
 });
 {
   const panel = document.querySelector<HTMLElement>("#settings")!;
-  const nameEl = document.querySelector<HTMLInputElement>("#set-name")!;
   const sensEl = document.querySelector<HTMLInputElement>("#set-sens")!;
   const sensV = document.querySelector("#set-sens-v")!;
   const volEl = document.querySelector<HTMLInputElement>("#set-vol")!;
   const volV = document.querySelector("#set-vol-v")!;
   const paint = () => {
-    nameEl.value = prefs.name;
     sensEl.value = String(prefs.sens);
     sensV.textContent = prefs.sens.toFixed(2);
     volEl.value = String(prefs.volume);
     volV.textContent = `${Math.round(prefs.volume * 100)}%`;
   };
   paint();
-  nameEl.addEventListener("input", () => {
-    prefs.name = nameEl.value.slice(0, 18);
-    const you = humanSlot(match);
-    if (you) you.name = displayName(prefs.name);
-    setNetName(prefs.name);
-    savePrefs();
-    const lockerName = document.querySelector<HTMLInputElement>("#locker-name");
-    if (lockerName) lockerName.value = prefs.name;
-  });
   sensEl.addEventListener("input", () => {
     prefs.sens = Number(sensEl.value);
     savePrefs();
@@ -2410,21 +3135,32 @@ document.querySelector("#open-settings")!.addEventListener("click", (e) => {
   panel.addEventListener("mousedown", (e) => e.stopPropagation());
 }
 addEventListener("contextmenu", (e) => {
-  if (studio.on || locker.on) e.preventDefault();
+  if (studio.on || locker.on || document.body.classList.contains("started")) e.preventDefault();
 });
 document.addEventListener("pointerlockchange", () => {
+  const wasLocked = locked;
   locked = document.pointerLockElement === canvas;
-  document.body.classList.toggle("started", locked || document.body.classList.contains("started"));
   document.body.classList.toggle("playing", locked);
-  if (locked) document.body.classList.add("started");
+  if (locked && !document.body.classList.contains("spectating") && !document.body.classList.contains("choosing")) {
+    document.body.classList.add("started");
+  }
   if (!locked) {
     ads = false;
+    adsMouse = false;
     leanInput = 0;
     mouseDown = false;
     clearFire(fireQ);
     smokeHeld = false;
     smokeCharge = 0;
     keys.clear();
+  }
+  if (
+    wasLocked &&
+    !locked &&
+    !overlayOpen() &&
+    (document.body.classList.contains("started") || document.body.classList.contains("spectating"))
+  ) {
+    openPause();
   }
 });
 
@@ -2450,6 +3186,20 @@ addEventListener("keydown", (e) => {
     return;
   }
   keys.add(e.code);
+  if (e.code === "Escape") {
+    if (document.body.classList.contains("login-open")) {
+      closeLogin();
+      return;
+    }
+    if (document.body.classList.contains("register-page")) {
+      closeRegister();
+      return;
+    }
+    if (document.body.classList.contains("stats-page")) {
+      closeStatsPage();
+      return;
+    }
+  }
   if (locker.on) {
     if (e.code === "Escape") leaveLocker();
     const slot = LOOK_SLOTS.find((s) => s.key === locker.slot) ?? LOOK_SLOTS[0]!;
@@ -2502,9 +3252,15 @@ addEventListener("keydown", (e) => {
     const tool = moveKeys || e.metaKey || e.ctrlKey ? null : toolFromCode(e.code, studio.palette);
     if (tool) setStudioTool(tool);
     if (e.code === "KeyR" && !e.repeat) {
-      studio.faceYaw = turnYaw(studio.faceYaw);
-      const status = document.querySelector("#studio-status");
-      if (status) status.textContent = "turned";
+      const bi = studioBuildingIndex(studio.sels);
+      const ri = studioRampIndex(studio.sels, studio.spec, studio.tool);
+      if (bi >= 0) studioApply(rotateBuilding(studio.spec, bi, 1));
+      else if (ri >= 0) studioApply(rotateRamp(studio.spec, ri, 1));
+      else {
+        studio.faceYaw = turnYaw(studio.faceYaw);
+        const status = document.querySelector("#studio-status");
+        if (status) status.textContent = "turned";
+      }
     }
     if (e.code === "KeyP" && !e.repeat) {
       if (studio.walk) leaveWalk();
@@ -2533,6 +3289,10 @@ addEventListener("keydown", (e) => {
   if (e.code === "KeyV" && locked && !e.repeat) tryBash();
   if ((e.code === "ControlLeft" || e.code === "ControlRight") && locked && !e.repeat) tryProne();
   if (e.code === "KeyE" && locked && !e.repeat && !alive) {
+    if (killCam) {
+      stopKillCam();
+      return;
+    }
     tryTakeover();
     return;
   }
@@ -2542,11 +3302,20 @@ addEventListener("keydown", (e) => {
       return;
     }
     if (document.body.classList.contains("settings")) {
-      document.body.classList.remove("settings");
+      leaveLocker(!inServerSession());
+      return;
+    }
+    if (document.body.classList.contains("paused")) {
+      if (performance.now() - pauseOpenedAt < 280) return;
+      leavePauseToGame();
+      return;
+    }
+    if (document.body.classList.contains("joined") && !studio.on && !locker.on) {
+      openPause();
       return;
     }
     if (locked) document.exitPointerLock();
-    else if (!document.body.classList.contains("admin")) document.body.classList.add("settings");
+    else if (!document.body.classList.contains("admin")) enterSettings();
   }
 });
 addEventListener("keyup", (e) => keys.delete(e.code));
@@ -2583,7 +3352,9 @@ addEventListener("mousedown", (e) => {
       const gz = snap(hit.z);
       const shift = e.shiftKey;
       const ptr = pickStudioHit(studio.spec, hit.x, hit.z, studio.sels);
-      const grabHandles = studio.tool === "select" && (ptr.type === "lot" || ptr.type === "resize");
+      const grabHandles =
+        (ptr.type === "resize" && (studio.tool === "select" || studio.tool === "building")) ||
+        (studio.tool === "select" && ptr.type === "lot");
       if (grabHandles) {
         studio.base = cloneSpec(studio.spec);
         studio.drag = {
@@ -2617,7 +3388,7 @@ addEventListener("mousedown", (e) => {
             z0: hit.z,
             x1: hit.x,
             z1: hit.z,
-            y: 0,
+            y: hit.y,
             item: ptr.item,
             ox: pos?.x ?? hit.x,
             oz: pos?.z ?? hit.z,
@@ -2639,7 +3410,7 @@ addEventListener("mousedown", (e) => {
       }
       if (isRectTool(studio.tool)) {
         studio.base = cloneSpec(studio.spec);
-        const y0 = studio.tool === "wall" ? interiorYAt(studio.spec, hit.x, hit.z) : surfaceAt(studio.spec, gx, gz);
+        const y0 = studio.tool === "wall" ? interiorYAt(studio.spec, hit.x, hit.z, hit.y) : surfaceAt(studio.spec, gx, gz);
         studio.drag = { mode: "rect", x0: hit.x, z0: hit.z, x1: hit.x, z1: hit.z, y: y0 };
         studio.painting = true;
         return;
@@ -2654,7 +3425,15 @@ addEventListener("mousedown", (e) => {
   }
   if (!locked) return;
   if (!alive) {
-    if (e.button === 0 || e.button === 2) cycleSpec(e.button === 2 ? -1 : 1);
+    if (killCam || match.phase === "bestplay") return;
+    if (e.button === 2) {
+      toggleFreeLook();
+      return;
+    }
+    if (e.button === 0) {
+      if (freeLook) freeLook = false;
+      cycleSpec(1);
+    }
     return;
   }
   if (e.button === 0) {
@@ -2670,7 +3449,7 @@ addEventListener("mousedown", (e) => {
   }
   if (e.button === 2) {
     if (isNade(weapon)) tryDropSmoke();
-    else ads = true;
+    else adsMouse = true;
   }
 });
 addEventListener("mouseup", (e) => {
@@ -2693,7 +3472,7 @@ addEventListener("mouseup", (e) => {
     if (isNade(weapon) && smokeHeld) releaseSmoke();
     smokeHeld = false;
   }
-  if (e.button === 2) ads = false;
+  if (e.button === 2) adsMouse = false;
 });
 addEventListener("wheel", (e) => {
   if (locker.on) {
@@ -2713,6 +3492,8 @@ addEventListener("wheel", (e) => {
     return;
   }
   if (!locked || alive) return;
+  if (killCam || match.phase === "bestplay") return;
+  if (freeLook) freeLook = false;
   cycleSpec(e.deltaY > 0 ? 1 : -1);
 }, { passive: false });
 addEventListener("mousemove", (e) => {
@@ -2765,13 +3546,22 @@ addEventListener("mousemove", (e) => {
           studio.drag.x1 = hit.x;
           studio.drag.z1 = hit.z;
           studioPeg.visible = true;
-          studioPeg.position.set(hit.x, interiorYAt(studio.spec, hit.x, hit.z) + 0.02, hit.z);
+          studioPeg.position.set(hit.x, studioStandY(hit.x, hit.z, hit.y) + 0.02, hit.z);
         }
       }
     } else if (studio.painting) stampStudio();
     return;
   }
-  if (!locked || !alive) return;
+  if (!locked) return;
+  if (document.body.classList.contains("spectating") || (!alive && freeLook)) {
+    yaw -= e.movementX * MOUSE * prefs.sens;
+    pitch -= e.movementY * MOUSE * prefs.sens;
+    pitch = Math.max(-1.4, Math.min(1.4, pitch));
+    return;
+  }
+  if (!alive) {
+    return;
+  }
   const adsScale = ads ? RIFLES[rifleKind].adsSens : 1;
   const scale = adsScale * MOUSE * prefs.sens * (stunT > 0 ? 0.28 : 1);
   yaw -= e.movementX * scale;
@@ -2824,8 +3614,42 @@ function isNade(w: string): w is NadeKind {
   return w === "smoke" || w === "frag" || w === "stun" || w === "flash";
 }
 
-function paintNadeView() {
-  (nadeBody.material as THREE.MeshStandardMaterial).color.set(nadeColor(nadeKind));
+function paintNadeView(kind: NadeKind = throwHeld ?? nadeKind) {
+  (nadeBody.material as THREE.MeshStandardMaterial).color.set(nadeColor(kind));
+}
+
+function liveThrowK() {
+  return throwProgress(throwT, throwDur);
+}
+
+function livePoseWeapon(): Pose["weapon"] {
+  if (throwT > 0 && throwHeld) return throwHeld;
+  if (weapon === "rifle") return rifleKind;
+  if (weapon === "knife" || isNade(weapon)) return weapon;
+  return rifleKind;
+}
+
+function armThrow(kind: NadeKind, dur: number, drop: boolean) {
+  throwHeld = kind;
+  throwDrop = drop;
+  throwDur = dur;
+  throwT = dur;
+  paintNadeView(kind);
+  recordSnap();
+}
+
+function finishThrow() {
+  const kind = throwHeld;
+  throwHeld = null;
+  if (!kind || !isNade(weapon) || nadeKind !== kind) return;
+  const next = nextHeldNade(nadeBag, kind);
+  if (next === "rifle") {
+    weapon = "rifle";
+    return;
+  }
+  nadeKind = next;
+  weapon = next;
+  paintNadeView(next);
 }
 
 function selectNade() {
@@ -2894,17 +3718,7 @@ function tryThrowSmoke(power = 0.55) {
   }
   liveRifle().root.position.z += 0.02;
   bang(90, 0.07, 0.04);
-  throwDrop = false;
-  throwDur = 0.4;
-  throwT = 0.4;
-  if (isNade(weapon) && nadeBag[nadeKind] <= 0) {
-    const next = NADE_ORDER.find((k) => nadeBag[k] > 0);
-    if (next) {
-      nadeKind = next;
-      weapon = next;
-      paintNadeView();
-    } else weapon = "rifle";
-  }
+  armThrow(kind, 0.4, false);
 }
 
 function tryDropSmoke() {
@@ -2934,17 +3748,7 @@ function tryDropSmoke() {
     dropSmoke(scene, origin, kind);
   }
   bang(70, 0.05, 0.03);
-  throwDrop = true;
-  throwDur = 0.24;
-  throwT = 0.24;
-  if (isNade(weapon) && nadeBag[nadeKind] <= 0) {
-    const next = NADE_ORDER.find((k) => nadeBag[k] > 0);
-    if (next) {
-      nadeKind = next;
-      weapon = next;
-      paintNadeView();
-    } else weapon = "rifle";
-  }
+  armThrow(kind, 0.24, true);
 }
 
 function releaseSmoke() {
@@ -3140,20 +3944,20 @@ function shotPeople(
   return true;
 }
 
-type SpecT = { id: number; name: string; bot: boolean; x: number; y: number; z: number; yaw: number; pitch: number };
+type SpecT = { id: number; name: string; bot: boolean; team: Team; x: number; y: number; z: number; yaw: number; pitch: number };
 
 function specRoster(): SpecT[] {
   if (net.role === "client" && lastSnap) {
     const me = lastSnap.pawns.find((p) => (p.netId ?? 0) === net.peerId);
-    const team = me?.team;
-    if (!team) return [];
+    if (!me) return [];
     const out: SpecT[] = [];
     for (const p of lastSnap.pawns) {
-      if (!p.alive || p.team !== team || (p.netId ?? 0) === net.peerId) continue;
+      if (!p.alive || (p.netId ?? 0) === net.peerId || p.id === me.id) continue;
       out.push({
         id: p.id,
         name: p.name,
         bot: (p.netId ?? 0) === 0,
+        team: p.team,
         x: p.x,
         y: p.y + 1.52,
         z: p.z,
@@ -3161,17 +3965,20 @@ function specRoster(): SpecT[] {
         pitch: p.pitch,
       });
     }
-    return out;
+    return filterDeathSpec(out, { id: me.id, team: me.team }).sort(
+      (a, b) => Number(b.bot) - Number(a.bot) || a.id - b.id,
+    );
   }
-  const team = slotById(match, playerId)?.team;
-  if (!team) return [];
+  const self = slotById(match, playerId);
+  if (!self) return [];
   const out: SpecT[] = [];
   for (const b of bots) {
-    if (b.hp <= 0 || b.team !== team || b.id === possessId) continue;
+    if (b.hp <= 0 || b.id === possessId) continue;
     out.push({
       id: b.id,
       name: slotById(match, b.id)?.name ?? "Rifle",
       bot: true,
+      team: b.team,
       x: b.x,
       y: b.y + 1.52,
       z: b.z,
@@ -3180,11 +3987,12 @@ function specRoster(): SpecT[] {
     });
   }
   for (const r of remotes.values()) {
-    if (!r.alive || r.team !== team) continue;
+    if (!r.alive) continue;
     out.push({
       id: r.slotId,
       name: r.name,
       bot: false,
+      team: r.team,
       x: r.x,
       y: r.y + (r.crouch ? 1.1 : 1.64),
       z: r.z,
@@ -3192,7 +4000,9 @@ function specRoster(): SpecT[] {
       pitch: r.pitch,
     });
   }
-  return out;
+  return filterDeathSpec(out, { id: self.id, team: self.team }).sort(
+    (a, b) => Number(b.bot) - Number(a.bot) || a.id - b.id,
+  );
 }
 
 function specTarget(): SpecT | undefined {
@@ -3214,9 +4024,91 @@ function cycleSpec(dir: number) {
   specId = list[(i + dir + list.length) % list.length]!.id;
 }
 
+function specMateTeam() {
+  if (net.role === "client" && lastSnap) {
+    return lastSnap.pawns.find((p) => (p.netId ?? 0) === net.peerId)?.team;
+  }
+  return slotById(match, playerId)?.team;
+}
+
+function toggleFreeLook() {
+  freeLook = !freeLook;
+  if (!freeLook) return;
+  specFly.x = camera.position.x;
+  specFly.y = camera.position.y;
+  specFly.z = camera.position.z;
+  yaw = camera.rotation.y;
+  pitch = camera.rotation.x;
+}
+
+function tickSpecFly(dt: number) {
+  const speed = keys.has("ShiftLeft") || keys.has("ShiftRight") ? 28 : 14;
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  const rx = Math.cos(yaw);
+  const rz = -Math.sin(yaw);
+  if (keys.has("KeyW")) {
+    specFly.x += fx * speed * dt;
+    specFly.z += fz * speed * dt;
+  }
+  if (keys.has("KeyS")) {
+    specFly.x -= fx * speed * dt;
+    specFly.z -= fz * speed * dt;
+  }
+  if (keys.has("KeyD")) {
+    specFly.x += rx * speed * dt;
+    specFly.z += rz * speed * dt;
+  }
+  if (keys.has("KeyA")) {
+    specFly.x -= rx * speed * dt;
+    specFly.z -= rz * speed * dt;
+  }
+  if (keys.has("Space")) specFly.y += speed * dt;
+  if (keys.has("ControlLeft") || keys.has("ControlRight") || keys.has("KeyC")) specFly.y -= speed * dt;
+  const { minX, maxX, minZ, maxZ } = world.bounds;
+  specFly.x = Math.max(minX - 8, Math.min(maxX + 8, specFly.x));
+  specFly.z = Math.max(minZ - 8, Math.min(maxZ + 8, specFly.z));
+  specFly.y = Math.max(0.4, Math.min(48, specFly.y));
+}
+
+function hideLiveSpecSubject(id: number | null) {
+  if (net.role === "client") {
+    for (const [pid, g] of clientPawns) {
+      if (pid === id) {
+        g.visible = false;
+        setPawnHeldVisible(g, false);
+      }
+    }
+    return;
+  }
+  for (const b of bots) {
+    if (b.id === possessId) {
+      b.root.visible = false;
+      continue;
+    }
+    const hide = id != null && b.id === id;
+    b.root.visible = b.hp > 0 && !hide;
+    setPawnHeldVisible(b.root, !hide);
+  }
+  for (const r of remotes.values()) {
+    const hide = id != null && r.slotId === id;
+    r.root.visible = r.alive && !hide;
+    setPawnHeldVisible(r.root, !hide);
+  }
+}
+
+function hideMatchPawns() {
+  for (const g of clientPawns.values()) g.visible = false;
+  for (const b of bots) b.root.visible = false;
+  for (const r of remotes.values()) r.root.visible = false;
+  ghost.visible = false;
+}
+
 function tryTakeover() {
+  if (killCam) return;
   const spec = specTarget();
   if (!spec?.bot) return;
+  if (spec.team !== specMateTeam()) return;
   if (net.role === "client") {
     net.sendEvent({ kind: "takeover", slotId: spec.id });
     return;
@@ -3236,6 +4128,9 @@ function tryTakeover() {
   prone = false;
   crouch = false;
   bot.root.visible = false;
+  killCam = null;
+  freeLook = false;
+  document.body.classList.remove("killcam");
   hideDeath();
   setSpec(`On ${spec.name} · their rifle, their score`);
 }
@@ -3570,10 +4465,21 @@ function collectPoses(): Pose[] {
         pitch: self ? pitch : p.pitch,
         eye: self ? eyeOff() : 1.52,
         alive: self ? alive : p.alive,
-        weapon: pawnPoseWeapon(self ? (weapon === "rifle" ? rifleKind : weapon) : p.weapon),
+        weapon: pawnPoseWeapon(self ? livePoseWeapon() : p.netId === 0 ? botRifle(p.id) : p.weapon),
         ads: self ? ads && weapon === "rifle" : p.ads,
         bash: self && bashT > 0 ? 1 - bashT / 0.42 : 0,
-        fov: self && ads && weapon === "rifle" ? RIFLES[rifleKind].adsFov : p.ads ? 68 : 90,
+        throw: self ? liveThrowK() : p.throw ?? 0,
+        throwDrop: self ? throwDrop : !!p.throwDrop,
+        fov:
+          self && ads && weapon === "rifle"
+            ? RIFLES[rifleKind].adsFov
+            : p.netId === 0
+              ? p.ads
+                ? RIFLES.kar.adsFov
+                : 90
+              : p.ads
+                ? 68
+                : 90,
         kick: self ? gunKickZ : 0,
         punchP: self ? punchP : 0,
         punchY: self ? punchY : 0,
@@ -3591,9 +4497,11 @@ function collectPoses(): Pose[] {
       pitch,
       eye: eyeOff(),
       alive,
-      weapon: weapon === "rifle" ? rifleKind : weapon,
+      weapon: livePoseWeapon(),
       ads: ads && weapon === "rifle",
       bash: bashT > 0 ? 1 - bashT / 0.42 : 0,
+      throw: liveThrowK(),
+      throwDrop,
       fov,
       kick: gunKickZ,
       punchP,
@@ -3611,10 +4519,12 @@ function collectPoses(): Pose[] {
       pitch: b.lookPitch,
       eye: 1.52,
       alive: b.hp > 0,
-      weapon: PRIMARY_IDS[Math.abs(b.id) % PRIMARY_IDS.length]!,
+      weapon: botRifle(b.id),
       ads: b.aim,
       bash: 0,
-      fov: b.aim ? 68 : 90,
+      throw: 0,
+      throwDrop: false,
+      fov: b.aim ? RIFLES.kar.adsFov : 90,
       kick: b.flash > 0.4 ? 0.06 : 0,
       punchP: b.flash > 0.4 ? 0.8 : 0,
       punchY: 0,
@@ -3634,6 +4544,8 @@ function collectPoses(): Pose[] {
       weapon: isNade(r.weapon) ? r.weapon : r.weapon === "knife" ? r.weapon : rifleFromWeapon(r.weapon),
       ads: r.ads,
       bash: 0,
+      throw: r.throw,
+      throwDrop: r.throwDrop,
       fov: r.ads ? 64 : 90,
       kick: 0,
       punchP: 0,
@@ -3658,9 +4570,68 @@ function tapeTime() {
   return lastSnap?.time ?? time;
 }
 
+function collectFx(): TapeFx {
+  if (net.role !== "host" && lastSnap) {
+    return { nades: lastSnap.nades ?? [], clouds: lastSnap.clouds ?? [] };
+  }
+  return { nades: activeNades(), clouds: activeClouds() };
+}
+
 function recordSnap() {
-  pushFrame(tape, tapeTime(), collectPoses());
+  pushFrame(tape, tapeTime(), collectPoses(), collectFx());
   lastRecord = time;
+}
+
+function worldPawnRoots(id: number) {
+  const out: THREE.Group[] = [];
+  for (const b of bots) if (b.id === id) out.push(b.root);
+  for (const r of remotes.values()) if (r.slotId === id) out.push(r.root);
+  const g = clientPawns.get(id);
+  if (g) out.push(g);
+  if (id === playerId) out.push(ghost);
+  return out;
+}
+
+function hideViewSubject(viewId: number) {
+  for (const root of worldPawnRoots(viewId)) {
+    root.visible = false;
+    setPawnHeldVisible(root, false);
+  }
+}
+
+function startKillCam(victimId: number) {
+  if (killCam || match.phase === "bestplay" || match.phase === "matchover" || studio.on || locker.on) return;
+  recordSnap();
+  const win = killcamWindow(tape, victimId, tapeTime());
+  killCam = { killerId: win.killerId, playT: win.start, endT: win.end };
+  freeLook = false;
+  document.body.classList.add("dead", "killcam");
+  showDeath({
+    killer: killedBy || "a rifleman",
+    place: calloutAt(px, pz, py),
+    spawnName: "next round",
+    remain: -1,
+    killcam: true,
+  });
+  cycleSpec(1);
+}
+
+function stopKillCam() {
+  if (!killCam) return;
+  killCam = null;
+  document.body.classList.remove("killcam");
+  hideDeathOverlay();
+  document.body.classList.add("dead");
+  lastReelAds = false;
+}
+
+function tickKillCam(dt: number) {
+  if (!killCam) return;
+  killCam.playT += dt;
+  const sampled = sampleTape(tape, killCam.playT);
+  viewFx = { nades: sampled.nades, clouds: sampled.clouds };
+  applyReel(sampled.poses, killCam.killerId, false);
+  if (killCam.playT >= killCam.endT) stopKillCam();
 }
 
 function frag(killerId: number, victimId: number, victimName: string, x: number, y: number, z: number) {
@@ -3681,21 +4652,24 @@ function reelViewName(id: number) {
 function startReel() {
   if (!inMatch()) return;
   if (studio.on || locker.on) return;
+  stopKillCam();
   recordSnap();
   mouseDown = false;
   clearFire(fireQ);
+  freeLook = false;
   for (const b of bots) restoreHead(b);
   for (const g of clientPawns.values()) restorePawnHead(g);
   const mvp = pickMvp(tape, match, playerId);
   const t0 = tape.frames[0]?.t ?? 0;
   const t1 = tape.frames[tape.frames.length - 1]?.t ?? 0;
   const clips =
-    mvp?.clips.filter((c) => c.t >= t0 - 0.6 && c.t <= t1 + 0.6) ?? [];
+    mvp?.clips.filter((c) => c.t >= t0 - 1.2 && c.t <= t1 + 1.2) ?? [];
   const recap = clips.length === 0 ? recapWindow(tape) : null;
   if (!mvp || clips.length === 0) {
     if (!recap) {
     if (!studio.on && !locker.on) document.body.classList.add("bestplay");
     hideDeath();
+    document.body.classList.remove("killcam");
     bestplayKicker.textContent = "Best play";
     bestplayName.textContent = "No clip";
     bestplayStat.textContent = "Nothing to replay this round";
@@ -3710,6 +4684,7 @@ function startReel() {
       recap: true,
       skipAt: time + 1.1,
     };
+    holdBestPlay(2.4);
     return;
     }
     const you = slotById(match, playerId);
@@ -3748,16 +4723,25 @@ function startReel() {
   }
   if (!studio.on && !locker.on) document.body.classList.add("bestplay");
   hideDeath();
-  applyReel(samplePoses(tape, reel.playT), reel.mvpId, true);
+  document.body.classList.remove("killcam");
+  holdBestPlay(reelWallTime(reel.clips, tape));
+  const sampled = sampleTape(tape, reel.playT);
+  viewFx = { nades: sampled.nades, clouds: sampled.clouds };
+  applyReel(sampled.poses, reel.mvpId, true);
+}
+
+function holdBestPlay(wall: number) {
+  if (net.role === "client" || match.phase !== "bestplay") return;
+  match.endT = recapHoldFromReel(wall, match.endT);
 }
 
 function trySkipReel() {
   const solo = humanCount(match) <= 1;
   if (reel && time < reel.skipAt && !solo) return;
   if (!reel && !solo) return;
-  if (solo) net.sendEvent({ kind: "skipRecap" });
   if (reel) stopReel();
   else if (net.role !== "client") trySkipBestPlay(match);
+  else net.sendEvent({ kind: "skipRecap" });
 }
 
 function stopReel() {
@@ -3765,12 +4749,30 @@ function stopReel() {
   lastReelAds = false;
   ghost.visible = false;
   for (const b of bots) {
-    b.root.visible = true;
+    b.root.rotation.order = "YXZ";
+    poseStance(b.root, b.hp > 0 ? "stand" : "down");
+    setPawnHeldVisible(b.root, true);
+    b.root.visible = b.id !== possessId;
     restoreHead(b);
   }
+  for (const r of remotes.values()) {
+    poseStance(r.root, r.alive ? "stand" : "down");
+    setPawnHeldVisible(r.root, true);
+    r.root.visible = true;
+  }
+  for (const g of clientPawns.values()) setPawnHeldVisible(g, true);
+  const recapOpen = match.phase === "bestplay";
   reel = null;
   reelPlayed = true;
-  if (net.role !== "client" && match.phase === "bestplay") concludeBestPlay(match);
+  if (!recapOpen) return;
+  if (net.role !== "client") concludeBestPlay(match);
+  else net.sendEvent({ kind: "skipRecap" });
+}
+
+function applyViewSample(t: number, viewId: number, snap: boolean) {
+  const sampled = sampleTape(tape, t);
+  viewFx = { nades: sampled.nades, clouds: sampled.clouds };
+  applyReel(sampled.poses, viewId, snap);
 }
 
 function tickReel(dt: number) {
@@ -3781,12 +4783,12 @@ function tickReel(dt: number) {
   if (reel.recap) {
     reel.playT += dt * (tape.frames.length < 2 ? 1 : PLAY_RATE);
     bestplayPace.textContent = time >= reel.skipAt || humanCount(match) <= 1 ? "Space to skip" : "Live";
-    applyReel(samplePoses(tape, reel.playT), reel.mvpId, false);
+    applyViewSample(reel.playT, reel.mvpId, false);
     if (reel.playT >= reel.endT) stopReel();
     return;
   }
   const live = inSlowWindow(reel.playT, reel.clips);
-  reel.playT += dt * (live ? PLAY_RATE : FAST_RATE);
+  reel.playT = advancePlayT(reel.playT, dt, reel.clips);
   bestplayPace.textContent =
     time >= reel.skipAt || humanCount(match) <= 1
       ? live
@@ -3802,7 +4804,7 @@ function tickReel(dt: number) {
     bestplayKill.textContent = `Kill ${n} / ${reel.clips.length}`;
     flashHit(true);
     bang(260, 0.08, 0.06);
-    const poses = samplePoses(tape, clip.t);
+    const poses = sampleTape(tape, clip.t).poses;
     const killer = poses.get(clip.killerId);
     const victim = poses.get(clip.victimId);
     if (killer && victim) {
@@ -3812,8 +4814,19 @@ function tickReel(dt: number) {
       );
     }
   }
-  applyReel(samplePoses(tape, reel.playT), reel.mvpId, false);
+  applyViewSample(reel.playT, reel.mvpId, false);
   if (reel.playT >= reel.endT) stopReel();
+}
+
+function poseTapePawn(root: THREE.Group, p: Pose, viewId: number) {
+  const show = reelWorldPawnVisible(p.id, viewId);
+  root.visible = show;
+  root.position.set(p.x, p.y, p.z);
+  root.rotation.order = "YXZ";
+  root.rotation.y = p.yaw;
+  poseStance(root, p.alive ? "stand" : "down");
+  stepWalkFromPos(root, p.x, p.z, p.alive);
+  setPawnHeldVisible(root, show && isRifleId(p.weapon));
 }
 
 function applyReel(poses: Map<number, Pose>, mvpId: number, _snap: boolean) {
@@ -3826,11 +4839,7 @@ function applyReel(poses: Map<number, Pose>, mvpId: number, _snap: boolean) {
         g.visible = false;
         continue;
       }
-      g.visible = reelWorldPawnVisible(id, mvpId);
-      g.position.set(p.x, p.y, p.z);
-      g.rotation.y = p.yaw;
-      poseStance(g, p.alive ? "stand" : "down");
-      stepWalkFromPos(g, p.x, p.z, p.alive);
+      poseTapePawn(g, p, mvpId);
     }
     for (const b of bots) b.root.visible = false;
   } else {
@@ -3845,35 +4854,31 @@ function applyReel(poses: Map<number, Pose>, mvpId: number, _snap: boolean) {
       b.z = p.z;
       b.yaw = p.yaw;
       b.hp = p.alive ? 100 : 0;
-      b.root.visible = reelWorldPawnVisible(b.id, mvpId);
-      b.root.position.set(p.x, p.y, p.z);
-      b.root.rotation.y = p.yaw;
-      poseStance(b.root, p.alive ? "stand" : "down");
-      stepWalkFromPos(b.root, p.x, p.z, p.alive);
+      poseTapePawn(b.root, p, mvpId);
       restoreHead(b);
       setPawnCloth(b.cloth, p.alive ? teamCloth(b.team) : 0x2a3224);
     }
     for (const r of remotes.values()) {
       const p = poses.get(r.slotId);
       if (!p) {
+        r.root.visible = r.slotId !== mvpId;
         if (r.slotId === mvpId) r.root.visible = false;
         continue;
       }
-      r.root.visible = reelWorldPawnVisible(r.slotId, mvpId);
-      r.root.position.set(p.x, p.y, p.z);
-      r.root.rotation.y = p.yaw;
-      poseStance(r.root, p.alive ? "stand" : "down");
-      stepWalkFromPos(r.root, p.x, p.z, p.alive);
+      poseTapePawn(r.root, p, mvpId);
     }
   }
   const you = poses.get(playerId);
   if (you && mvpId !== playerId) {
     ghost.visible = true;
     ghost.position.set(you.x, you.y, you.z);
+    ghost.rotation.order = "YXZ";
     ghost.rotation.y = you.yaw;
     poseStance(ghost, you.alive ? "stand" : "down");
     stepWalkFromPos(ghost, you.x, you.z, you.alive);
+    setPawnHeldVisible(ghost, isRifleId(you.weapon));
   } else ghost.visible = false;
+  hideViewSubject(mvpId);
   const cam = poses.get(mvpId);
   if (cam) {
     camera.position.set(cam.x, cam.y + cam.eye, cam.z);
@@ -3887,40 +4892,48 @@ function applyReel(poses: Map<number, Pose>, mvpId: number, _snap: boolean) {
 
 function applyReelHands(cam: Pose) {
   const bashing = cam.bash > 0.02;
-  const rifleOn = isRifleId(cam.weapon) && !bashing;
+  const throwing = (cam.throw ?? 0) > 0.02;
+  const nadeOn = isNade(cam.weapon as Weapon);
+  const rifleOn = isRifleId(cam.weapon) && !bashing && !throwing;
   const kind: RifleId = rifleFromWeapon(cam.weapon);
   const camFov = cam.fov || (cam.ads ? RIFLES[kind].adsFov : 90);
   const zoom = adsZoomK(kind, camFov);
   const aiming = cam.ads && rifleOn;
   showRifle(kind, rifleOn && !glassHidesRifle(kind, aiming, zoom));
   setKarGlass(kind, aiming, zoom);
-  knife.visible = cam.weapon === "knife" || bashing;
-  nadeView.visible = isNade(cam.weapon as Weapon) && !bashing;
+  knife.visible = (cam.weapon === "knife" || bashing) && !throwing;
+  nadeView.visible = (nadeOn || throwing) && !bashing;
+  if (nadeOn) paintNadeView(cam.weapon as NadeKind);
   if (bashing) poseKnifeSlash(knife, cam.bash);
   else poseKnifeRest(knife);
   const hold = rifles[kind];
   const rest = (cam.ads ? hold.adsPos : hold.hipPos).clone();
   const g = hold.root;
+  const wrap = aiming && !!hold.adsGrip;
   g.position.copy(rest);
   g.position.z += cam.kick;
-  g.rotation.x = (cam.ads ? 0 : 0.1) - cam.punchP * 0.04;
+  g.rotation.x = wrap && hold.adsPitch != null ? hold.adsPitch : (cam.ads ? 0 : 0.1) - cam.punchP * (wrap ? 0 : 0.04);
   g.rotation.y = cam.ads ? 0 : 0.22;
-  g.rotation.z = (cam.ads ? 0 : 0.06) + cam.punchY * 0.05;
+  g.rotation.z = (cam.ads ? 0 : 0.06) + cam.punchY * (wrap ? 0 : 0.05);
   poseBolt(hold, 0);
+  poseAdsMask(hold, wrap);
   hold.root.updateMatrixWorld(true);
-  if (isNade(cam.weapon as Weapon) && !bashing) {
+  if (throwing) poseThrow(nadeView, cam.throw ?? 0, !!cam.throwDrop);
+  else if (nadeOn && !bashing) {
     nadeView.rotation.set(0, 0, 0);
     nadeView.position.set(0.18, -0.2, -0.2);
+    nadeView.visible = true;
   }
   hideRifleFlash();
   if (rifleOn) hold.flash.visible = cam.flash;
-  const handsOn = !cam.ads && (rifleOn || knife.visible || nadeView.visible);
-  arm.root.visible = handsOn;
-  if (handsOn) {
-    if (bashing || cam.weapon === "knife") poseArm(arm, knifeWrist(knife), cam.bash * 0.8);
-    else if (isNade(cam.weapon as Weapon)) poseArm(arm, nadeWrist(nadeView));
-    else poseArm(arm, rifleWrist(hold, 0));
-  }
+  poseHeldHands(hold, {
+    aiming,
+    rifleOn,
+    boltK: 0,
+    knifeOn: knife.visible,
+    nadeOn: nadeView.visible,
+    bash: cam.bash,
+  });
   camera.fov = camFov;
   camera.updateProjectionMatrix();
   lastReelAds = cam.ads;
@@ -4017,13 +5030,7 @@ function hurtPlayer(amount: number, source: string, killerId?: number, force = f
       }
       markDead(match, victim, px, py, pz);
     }
-    showDeath({
-      killer: source,
-      place: calloutAt(px, pz, py),
-      spawnName: "next round",
-      remain: -1,
-    });
-    cycleSpec(1);
+    startKillCam(victim);
   }
 }
 
@@ -4034,6 +5041,9 @@ function roundSpawn() {
   const spawn = list[2]!;
   possessId = null;
   specId = null;
+  killCam = null;
+  freeLook = false;
+  document.body.classList.remove("killcam");
   prone = false;
   diveT = 0;
   diveVx = 0;
@@ -4057,6 +5067,8 @@ function roundSpawn() {
   spawnProtectUntil = time + 1.2;
   nadeBag = { ...NADE_MAX };
   nadeKind = "smoke";
+  throwT = 0;
+  throwHeld = null;
   paintNadeView();
   flashT = 0;
   stunT = 0;
@@ -4077,6 +5089,8 @@ function roundSpawn() {
     r.root.rotation.set(0, spawnYaw(spawnAt, world), 0);
     r.root.visible = true;
     r.nades = fullNades();
+    r.throw = 0;
+    r.throwDrop = false;
     restorePawnHead(r.root);
   }
   clearTape(tape);
@@ -4296,7 +5310,14 @@ function nearestBot(from: THREE.Vector3): Bot | undefined {
 
 let last = performance.now();
 function frame(now: number) {
-  if (serverGone(document.body.classList.contains("started") && net.status !== "offline", lastBeat, now)) {
+  if (serverGone(
+    (document.body.classList.contains("started") ||
+      document.body.classList.contains("joined") ||
+      document.body.classList.contains("spectating")) &&
+      net.status !== "offline",
+    lastBeat,
+    now,
+  )) {
     leaveToLobby();
   }
   const dt = Math.min(0.05, (now - last) / 1000);
@@ -4346,9 +5367,10 @@ function frame(now: number) {
   if (locked && alive && wantShot && !combatLock && bashT <= 0) tryFire();
   if (!keys.has("KeyF")) plantBroke = false;
   const wantUse = locked && alive && keys.has("KeyF") && !isCow(playerId) && !plantBroke;
-  const planting = isPlanting(
+  const youTeamNow = slotById(match, actorId())?.team ?? "ember";
+  const rooted = isWireRooted(
     match,
-    { id: actorId(), x: px, y: py, z: pz, holdingUse: wantUse },
+    { id: actorId(), team: youTeamNow, x: px, y: py, z: pz, alive, holdingUse: wantUse },
     (site, x, z, y) => inSite(world, site, x, z, y),
   );
 
@@ -4356,12 +5378,15 @@ function frame(now: number) {
   leanInput = 0;
   if (locked && alive && keys.has("KeyQ")) leanInput -= 1;
   if (locked && alive && keys.has("KeyE")) leanInput += 1;
-  ads = ads && locked && alive && weapon === "rifle";
+  ads = locked && alive && weapon === "rifle" && adsMouse;
   document.body.classList.toggle("ads", ads);
   if (diveT > 0) diveT = Math.max(0, diveT - dt);
   if (bashT > 0) bashT = Math.max(0, bashT - dt);
   if (boltT > 0) boltT = Math.max(0, boltT - dt);
-  if (throwT > 0) throwT = Math.max(0, throwT - dt);
+  if (throwT > 0) {
+    throwT = Math.max(0, throwT - dt);
+    if (throwT <= 0) finishThrow();
+  }
   if (flashT > 0) flashT = Math.max(0, flashT - dt);
   if (stunT > 0) stunT = Math.max(0, stunT - dt);
 
@@ -4389,7 +5414,7 @@ function frame(now: number) {
     const rightZ = -Math.sin(yaw);
     let wx = 0;
     let wz = 0;
-    if (locked && !planting) {
+    if (locked && !rooted) {
       if (keys.has("KeyW")) {
         wx += forwardX;
         wz += forwardZ;
@@ -4436,7 +5461,7 @@ function frame(now: number) {
       diveVx += (0 - diveVx) * Math.min(1, dt * damp);
       diveVz += (0 - diveVz) * Math.min(1, dt * damp);
     }
-    if (locked && alive && grounded && keys.has("Space") && !jumpHeld && !planting) {
+    if (locked && alive && grounded && keys.has("Space") && !jumpHeld && !rooted) {
       if (prone) {
         prone = false;
         vy = jumpSpeed() * 0.82;
@@ -4480,7 +5505,7 @@ function frame(now: number) {
     ctx: audio,
   });
 
-  if (roundCombatOpen(match.phase) && time - lastRecord >= 1 / 14) {
+  if (roundCombatOpen(match.phase) && !viewingTape() && time - lastRecord >= 1 / 20) {
     recordSnap();
   }
 
@@ -4688,25 +5713,31 @@ function frame(now: number) {
 
   if (!inMatch()) {
     if (reel) stopReel();
+    if (killCam) stopKillCam();
   } else if (match.phase === "bestplay") {
-    if (rules.highlights && !reelPlayed) tickReel(dt);
+    if (killCam) tickKillCam(dt);
+    else if (rules.highlights && !reelPlayed) tickReel(dt);
     else if (reel) stopReel();
   } else if (reel) {
     stopReel();
+  } else if (killCam) {
+    tickKillCam(dt);
   }
-  const watching = reel !== null;
+  const watching = viewingTape();
   document.body.classList.toggle("ads", watching ? lastReelAds : ads);
 
   if (net.role === "host" && !reeling) {
     for (const r of remotes.values()) {
       const cowPawn = isCow(r.slotId);
-      const rooted = isPlanting(
+      const rooted = isWireRooted(
         match,
         {
           id: r.slotId,
+          team: r.team,
           x: r.x,
           y: r.y,
           z: r.z,
+          alive: r.alive,
           holdingUse: !!r.input.use && !r.input.fire,
         },
         (site, x, z, y) => inSite(world, site, x, z, y),
@@ -4724,7 +5755,7 @@ function frame(now: number) {
     if (!studio.on && !locker.on && snapMap && snapMap !== mapId && !lastSnap.mapCustom && MAPS.some((m) => m.id === snapMap)) {
       loadMap(snapMap);
     }
-    if (!reel && !studio.on && !locker.on) {
+    if (!viewingTape() && !studio.on && !locker.on) {
       syncClientPawns(scene, lastSnap.pawns, net.peerId, clientPawns, dt, {
         forceSnap: lastSnap.round !== seenRound,
         now: performance.now(),
@@ -4777,6 +5808,7 @@ function frame(now: number) {
           killedBy = kill?.killerName ?? "a rifleman";
           lastDamage = `Killed · ${killedBy}`;
           lastHit = "down";
+          startKillCam(me.id);
         }
         playerId = me.id;
         hp = me.hp;
@@ -4818,19 +5850,31 @@ function frame(now: number) {
     seenRound = match.round;
     nadeBag = { ...NADE_MAX };
     nadeKind = "smoke";
+    throwT = 0;
+    throwHeld = null;
     predHist.length = 0;
     paintNadeView();
   }
 
-  if (alive || match.phase === "bestplay" || match.phase === "matchover" || match.phase === "settle") {
+  const joinMenu =
+    onJoinScreen() ||
+    document.body.classList.contains("paused") ||
+    document.body.classList.contains("spectating");
+  if (joinMenu) {
     hideDeath();
-  } else {
-    showDeath({
-      killer: killedBy || "a rifleman",
-      place: calloutAt(px, pz, py),
-      spawnName: "next round",
-      remain: -1,
-    });
+    hideDeathOverlay();
+    document.body.classList.remove("dead", "killcam");
+  } else if (alive || match.phase === "bestplay" || match.phase === "matchover" || match.phase === "settle") {
+    if (!killCam) {
+      hideDeathOverlay();
+      if (alive || match.phase === "bestplay" || match.phase === "matchover") {
+        hideDeath();
+        document.body.classList.remove("killcam");
+      } else document.body.classList.remove("dead");
+    }
+  } else if (!killCam) {
+    document.body.classList.add("dead");
+    hideDeathOverlay();
   }
 
   const eyeY = py + eyeOff();
@@ -4871,35 +5915,69 @@ function frame(now: number) {
     }
   }
 
-  if (!watching) {
+  if (onJoinScreen()) {
+    applyMatchOverviewCam(dt);
+    showRifle(rifleKind, false);
+    setKarGlass(rifleKind, false, 0);
+    knife.visible = false;
+    nadeView.visible = false;
+    arm.root.visible = false;
+    setSpec(null);
+    ghost.visible = false;
+  } else if (document.body.classList.contains("spectating") && !document.body.classList.contains("choosing")) {
+    unframePodiumView(camera);
+    if (!document.body.classList.contains("paused")) tickSpecFly(dt);
+    camera.position.set(specFly.x, specFly.y, specFly.z);
+    camera.rotation.order = "YXZ";
+    camera.rotation.y = yaw;
+    camera.rotation.x = pitch;
+    camera.rotation.z = 0;
+    camera.near = 0.05;
+    camera.far = 400;
+    fov += (90 - fov) * Math.min(1, dt * 10);
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+    showRifle(rifleKind, false);
+    setKarGlass(rifleKind, false, 0);
+    knife.visible = false;
+    nadeView.visible = false;
+    arm.root.visible = false;
+    hideLiveSpecSubject(null);
+    setSpec("Spectating · WASD fly · Esc menu");
+  } else if (!watching) {
     if (match.phase === "matchover") {
-      const { minX, maxX, minZ, maxZ } = world.bounds;
-      const cx = (minX + maxX) * 0.5;
-      const cz = (minZ + maxZ) * 0.5;
-      const span = Math.max(maxX - minX, maxZ - minZ);
-      const radius = span * 0.3;
-      const ang = time * 0.12;
-      camera.position.set(cx + Math.sin(ang) * radius, 40, cz + Math.cos(ang) * radius);
-      const look = podiumLookAt(world);
-      camera.lookAt(look.x, look.y, look.z);
-      fov += (62 - fov) * Math.min(1, dt * 4);
-      camera.fov = fov;
-      camera.updateProjectionMatrix();
+      applyPodiumCam(dt);
       showRifle(rifleKind, false);
       setKarGlass(rifleKind, false, 0);
       knife.visible = false;
       nadeView.visible = false;
-      arm.root.visible = false;
+      hideArms();
       setSpec(null);
       ghost.visible = false;
-      if (!isClient) {
-        for (const b of bots) b.root.visible = b.id !== possessId;
-        for (const r of remotes.values()) r.root.visible = true;
-      }
+      hideMatchPawns();
     } else {
-      const spec = !alive && !studio.on ? specTarget() : undefined;
-      if (spec) {
+      unframePodiumView(camera);
+      const spec = !alive && !studio.on && !freeLook ? specTarget() : undefined;
+      if (!alive && !studio.on && freeLook) {
+        tickSpecFly(dt);
+        camera.position.set(specFly.x, specFly.y, specFly.z);
+        camera.rotation.order = "YXZ";
+        camera.rotation.y = yaw;
+        camera.rotation.x = pitch;
+        camera.rotation.z = 0;
+        fov += (90 - fov) * Math.min(1, dt * 10);
+        camera.fov = fov;
+        camera.updateProjectionMatrix();
+        showRifle(rifleKind, false);
+        setKarGlass(rifleKind, false, 0);
+        knife.visible = false;
+        nadeView.visible = false;
+        hideArms();
+        hideLiveSpecSubject(null);
+        setSpec("Free look · LMB spectate · E take over a bot");
+      } else if (spec) {
         camera.position.set(spec.x, spec.y, spec.z);
+        camera.rotation.order = "YXZ";
         camera.rotation.y = spec.yaw;
         camera.rotation.x = spec.pitch;
         camera.rotation.z = 0;
@@ -4910,12 +5988,14 @@ function frame(now: number) {
         setKarGlass(rifleKind, false, 0);
         knife.visible = false;
         nadeView.visible = false;
-        arm.root.visible = false;
+        hideArms();
+        hideLiveSpecSubject(spec.id);
+        const mate = spec.team === specMateTeam();
         setSpec(
-          `${spec.name}${spec.bot ? " · E take over" : " · human"} · click next`,
+          `${spec.name}${spec.bot && mate ? " · E take over" : spec.bot ? " · bot" : " · human"} · LMB next · RMB free look`,
         );
       } else {
-        setSpec(alive ? (possessId != null ? `On ${slotById(match, possessId)?.name ?? "bot"} · their score` : null) : "No living teammates");
+        setSpec(alive ? (possessId != null ? `On ${slotById(match, possessId)?.name ?? "bot"} · their score` : null) : "No one to spectate · RMB free look");
         camera.position.set(px + rightX * leanM, eyeY, pz + rightZ * leanM);
         camera.rotation.y = yaw;
         camera.rotation.x = (alive ? pitch : Math.min(pitch + 0.35, 0.6)) - punchP * 0.018;
@@ -4939,19 +6019,24 @@ function frame(now: number) {
         nadeView.visible = !studio.on && alive && !bashing && (isNade(weapon) || throwing) && !cowedSelf;
         if (bashing) poseKnifeSlash(knife, 1 - bashT / 0.42);
         else poseKnifeRest(knife);
-        if (throwing) poseThrow(nadeView, throwK, throwDrop);
+        if (throwing) {
+          if (throwHeld) paintNadeView(throwHeld);
+          poseThrow(nadeView, throwK, throwDrop);
+        }
         else if (isNade(weapon)) {
           nadeView.rotation.x = Math.sin(time * 3) * 0.04;
           nadeView.position.set(0.18, -0.2, -0.2 - smokeCharge * 0.18);
         }
         const hold = liveRifle();
         const rest = (ads ? hold.adsPos : hold.hipPos).clone();
+        const wrap = aiming && !!hold.adsGrip;
         const g = hold.root;
         g.position.lerp(rest, Math.min(1, dt * 14));
         g.position.z += gunKickZ;
-        g.rotation.x = (ads ? 0 : 0.1) - punchP * 0.04;
+        g.rotation.x = wrap && hold.adsPitch != null ? hold.adsPitch : (ads ? 0 : 0.1) - punchP * (wrap ? 0 : 0.04);
         g.rotation.y = ads ? 0 : 0.22;
-        g.rotation.z = (ads ? 0 : 0.06) + punchY * 0.05;
+        g.rotation.z = (ads ? 0 : 0.06) + punchY * (wrap ? 0 : 0.05);
+        poseAdsMask(hold, wrap);
         const reloadK = reloading > 0 ? 1 - reloading / RELOAD : 0;
         if (reloading > 0 && weapon === "rifle") {
           if (!ads) applyReloadPose(g, rifleKind, reloadK);
@@ -4960,16 +6045,14 @@ function frame(now: number) {
         poseAmmo(hold, mag, magCap(), reloadK);
         poseIdleRifles();
         hold.root.updateMatrixWorld(true);
-        const handsOn =
-          alive &&
-          !ads &&
-          (PRIMARY_IDS.some((id) => rifles[id].root.visible) || knife.visible || nadeView.visible || throwing);
-        arm.root.visible = handsOn;
-        if (handsOn) {
-          if (bashing || weapon === "knife") poseArm(arm, knifeWrist(knife), bashing ? (1 - bashT / 0.42) * 0.8 : 0);
-          else if (throwing || isNade(weapon)) poseArm(arm, nadeWrist(nadeView));
-          else poseArm(arm, rifleWrist(hold, reloading > 0 ? reloadBoltK(reloadK) : boltK));
-        }
+        poseHeldHands(hold, {
+          aiming,
+          rifleOn,
+          boltK: reloading > 0 ? reloadBoltK(reloadK) : boltK,
+          knifeOn: knife.visible,
+          nadeOn: nadeView.visible || throwing,
+          bash: bashing ? 1 - bashT / 0.42 : 0,
+        });
       }
     }
   } else {
@@ -4978,7 +6061,11 @@ function frame(now: number) {
 
   setCook(alive && isNade(weapon) && smokeHeld, smokeCharge);
 
-  if (isClient) {
+  if (watching) {
+    applyNadeSnap(scene, viewFx.nades);
+    applyCloudSnap(scene, viewFx.clouds);
+    billowClouds(dt);
+  } else if (isClient) {
     applyNadeSnap(scene, lastSnap?.nades ?? []);
     applyCloudSnap(scene, lastSnap?.clouds ?? []);
     billowClouds(dt);
@@ -5053,7 +6140,7 @@ function frame(now: number) {
     const site = inSite(world, "loft", px, pz, py) ? "ICE" : inSite(world, "well", px, pz, py) ? "SLIP" : "";
     prompt = site
       ? "HOLD F · PLANT"
-      : `${displayName(slotById(match, viewId)?.name ?? mePawn?.name ?? prefs.name)} has the Bomb · gold pad at A or B`;
+      : `${displayName(slotById(match, viewId)?.name ?? mePawn?.name ?? prefs.name)} has the Bomb · plant at A or B`;
   } else if (match.wire.mode === "planted" && youTeam !== planter) {
     if (Math.hypot(px - match.wire.x, pz - match.wire.z) < 1.5) prompt = "HOLD F · CUT THE BOMB";
   } else if (match.phase === "planted") {
@@ -5075,16 +6162,30 @@ function frame(now: number) {
   const showBoard = holdBoard || match.phase === "matchover";
   document.body.classList.toggle("board", holdBoard);
   if (showBoard) {
-    renderScoreboard(match, viewId, (id) => {
-      if (id === viewId) return net.role === "client" ? net.pingMs : 0;
-      const remote = [...remotes.values()].find((x) => x.slotId === id);
-      if (remote) return remote.ping;
-      const pawn = lastSnap?.pawns.find((p) => p.id === id);
-      if (pawn?.ping != null) return pawn.ping;
-      if (bots.some((b) => b.id === id)) return null;
-      if (pawn && (pawn.netId ?? 0) > 0) return pawn.ping ?? 0;
-      return null;
-    });
+    const keys = match.slots.map((s) => s.playerKey).filter((k): k is string => !!k);
+    const youKey = accountKey() || prefs.playerKey;
+    if (youKey) keys.push(youKey);
+    void loadBoard(keys);
+    if (youKey) void loadCareer(youKey);
+    renderScoreboard(
+      match,
+      viewId,
+      (id) => {
+        if (id === viewId) return net.role === "client" ? net.pingMs : 0;
+        const remote = [...remotes.values()].find((x) => x.slotId === id);
+        if (remote) return remote.ping;
+        const pawn = lastSnap?.pawns.find((p) => p.id === id);
+        if (pawn?.ping != null) return pawn.ping;
+        if (bots.some((b) => b.id === id)) return null;
+        if (pawn && (pawn.netId ?? 0) > 0) return pawn.ping ?? 0;
+        return null;
+      },
+      {
+        board: careerBoard(),
+        youKey,
+        vs: vsRecord,
+      },
+    );
   }
   if (match.phase === "matchover") {
     if (!podiumOn) {
@@ -5104,6 +6205,8 @@ function frame(now: number) {
           id: p.id,
           name: p.name,
           team: p.team,
+          occupant: "occupant" in p ? p.occupant : slotById(match, p.id)?.occupant,
+          you: p.id === viewId,
           kills: p.kills ?? line(p.id).kills,
           assists: p.assists ?? line(p.id).assists,
           deaths: p.deaths ?? line(p.id).deaths,
@@ -5112,13 +6215,14 @@ function frame(now: number) {
         }))
         .sort((a, b) => b.kills - a.kills || b.assists - a.assists || a.deaths - b.deaths)
         .slice(0, 3);
-      showPodium(match, ranked);
+      showPodium(match, ranked, viewId);
       mountPodium(scene, world, ranked);
     }
   } else if (podiumOn) {
     podiumOn = false;
     hidePodium();
     clearPodium(scene);
+    unframePodiumView(camera);
     ghost.visible = false;
   }
   updateHud({
@@ -5157,7 +6261,7 @@ function frame(now: number) {
     nadeKind,
     clouds: lastSnap?.clouds ?? activeClouds(),
     air: lastSnap?.nades ?? activeNades(),
-    weapon: weapon === "rifle" ? rifleKind : weapon,
+    weapon: livePoseWeapon(),
     rifleName: RIFLES[rifleKind].name,
     loadoutKeys: hudWeaponLine(prefs.loadout, nadeKind, nadeBag),
     spread: watching ? (lastReelAds ? 8 : 26) : spreadPx(hipSpread),
@@ -5189,7 +6293,7 @@ function frame(now: number) {
         pitch,
         hp,
         alive,
-        weapon: weapon === "rifle" ? rifleKind : weapon,
+        weapon: livePoseWeapon(),
         ads,
         crouch,
         prone,
@@ -5201,6 +6305,8 @@ function frame(now: number) {
         skin: prefs.skin,
         look: packLook(prefs.look),
         cow: isCow(playerId),
+        throw: liveThrowK(),
+        throwDrop,
       },
       bots,
       remotes,
@@ -5211,23 +6317,33 @@ function frame(now: number) {
     net.sendSnapshot(snap);
   }
   if (net.role === "client") {
+    const mute =
+      studio.on ||
+      locker.on ||
+      onJoinScreen() ||
+      document.body.classList.contains("paused") ||
+      document.body.classList.contains("spectating");
     net.sendInput(
       collectInput({
-        keys: studio.on || locker.on ? new Set() : keys,
+        keys: mute ? new Set() : keys,
         yaw,
         pitch,
-        fire: studio.on || locker.on || isCow(playerId) ? false : wantShot,
-        ads: studio.on || locker.on ? false : ads,
-        lean: studio.on || locker.on ? 0 : lean,
-        weapon: weapon === "rifle" ? rifleKind : weapon,
-        crouch: studio.on || locker.on ? false : crouch,
-        prone: studio.on || locker.on ? false : prone,
-        jump: studio.on || locker.on ? false : keys.has("Space"),
-        use: studio.on || locker.on ? false : wantUse,
+        fire: mute || isCow(playerId) ? false : wantShot,
+        ads: mute ? false : ads,
+        lean: mute ? 0 : lean,
+        weapon: livePoseWeapon(),
+        crouch: mute ? false : crouch,
+        prone: mute ? false : prone,
+        jump: mute ? false : keys.has("Space"),
+        use: mute ? false : wantUse,
         ping: net.pingMs,
+        throw: liveThrowK(),
+        throwDrop,
       }),
     );
   }
+
+  if (podiumOn || match.phase === "matchover") hideMatchPawns();
 
   if (locker.on) {
     for (const g of clientPawns.values()) g.visible = false;
@@ -5237,7 +6353,7 @@ function frame(now: number) {
     setKarGlass(rifleKind, false, 0);
     knife.visible = false;
     nadeView.visible = false;
-    arm.root.visible = false;
+    hideArms();
     studioGhost.visible = false;
     lockerPawn.visible = true;
     const held = lockerPawn.getObjectByName("locker-melee");
@@ -5247,7 +6363,7 @@ function frame(now: number) {
     locker.dist += (want.dist - locker.dist) * ease;
     locker.aimY += (want.aimY - locker.aimY) * ease;
     locker.fov += (want.fov - locker.fov) * ease;
-
+    // Stable detail view — only turn when the player drags.
     applyLockerCam();
   } else if (studio.on) {
     if (studio.drag?.mode !== "peg") studioPeg.visible = false;
@@ -5332,9 +6448,16 @@ function frame(now: number) {
       hold.root.position.copy(hold.hipPos);
       hold.root.rotation.set(0.1, 0.22, 0.06);
       poseBolt(hold, 0);
+      poseAdsMask(hold, false);
       hold.root.updateMatrixWorld(true);
-      arm.root.visible = true;
-      poseArm(arm, rifleWrist(hold, 0));
+      poseHeldHands(hold, {
+        aiming: false,
+        rifleOn: true,
+        boltK: 0,
+        knifeOn: false,
+        nadeOn: false,
+        bash: 0,
+      });
       if (isOpeningTool(studio.tool)) {
         studioAim.set(0, 0, -1).applyQuaternion(camera.quaternion);
         const wall = pickBuildingWall(studio.spec, camera.position, studioAim);
@@ -5346,7 +6469,7 @@ function frame(now: number) {
         } else studioGhost.visible = false;
       } else if (studio.tool === "wall") {
         studioAim.set(0, 0, -1).applyQuaternion(camera.quaternion);
-        const ground = aimGround(camera.position, studioAim);
+        const ground = pickWorld(camera.position, studioAim, world.colliders);
         if (ground) {
           const foot = wallFootprint(ground.x, ground.z, ground.x, ground.z, yaw);
           const y = interiorYAt(studio.spec, foot.x, foot.z, py);
@@ -5357,10 +6480,11 @@ function frame(now: number) {
         } else studioGhost.visible = false;
       } else if (studio.tool === "floor" || studio.tool === "cut") {
         studioAim.set(0, 0, -1).applyQuaternion(camera.quaternion);
-        const ground = aimGround(camera.position, studioAim);
-        if (ground) {
-          const gx = snap(ground.x);
-          const gz = snap(ground.z);
+        const wall = studio.tool === "cut" ? pickBuildingWall(studio.spec, camera.position, studioAim) : null;
+        const ground = pickWorld(camera.position, studioAim, world.colliders);
+        if (wall || ground) {
+          const gx = snap(wall ? wall.x : ground!.x);
+          const gz = snap(wall ? wall.z : ground!.z);
           const y = surfaceAt(studio.spec, gx, gz);
           if (studio.tool === "floor") {
             const fit = snapFloor(studio.spec, gx, gz, gx, gz, y);
@@ -5376,21 +6500,21 @@ function frame(now: number) {
         } else studioGhost.visible = false;
       } else if (isAccessoryTool(studio.tool) && studio.tool !== "erase") {
         studioAim.set(0, 0, -1).applyQuaternion(camera.quaternion);
-        const ground = aimGround(camera.position, studioAim);
+        const ground = pickWorld(camera.position, studioAim, world.colliders);
         if (ground) {
           const [sx, sy, sz] = ghostSize(studio.tool, STAMP, STAMP);
           const gx = studio.tool === "crate" ? snapCell(ground.x) : snap(ground.x);
           const gz = studio.tool === "crate" ? snapCell(ground.z) : snap(ground.z);
           studioGhost.visible = true;
           studioGhost.scale.set(sx, sy, sz);
-          studioGhost.position.set(gx, surfaceAt(studio.spec, gx, gz) + sy / 2, gz);
+          studioGhost.position.set(gx, studioStampY(gx, gz) + sy / 2, gz);
         } else studioGhost.visible = false;
       } else studioGhost.visible = false;
       studioSel.visible = false;
     } else {
       showRifle(rifleKind, false);
       setKarGlass(rifleKind, false, 0);
-      arm.root.visible = false;
+      hideArms();
       applyOrbit(camera, studio.cam);
       studioSel.visible = false;
       if (studio.drag?.mode === "marquee") {
@@ -5427,12 +6551,21 @@ function frame(now: number) {
           studioGhost.visible = true;
           studioGhost.scale.set(foot.w, sy, foot.d);
           studioGhost.position.set(foot.x, y + sy / 2, foot.z);
-        } else if (studio.tool === "area") {
+        } else if (studio.tool === "ramp") {
           const w = Math.max(GRID, Math.abs(studio.drag.x1 - studio.drag.x0));
           const d = Math.max(GRID, Math.abs(studio.drag.z1 - studio.drag.z0));
           studioGhost.visible = true;
+          studioGhost.scale.set(w, RAMP_RISE, d);
+          studioGhost.position.set((studio.drag.x0 + studio.drag.x1) / 2, RAMP_RISE / 2, (studio.drag.z0 + studio.drag.z1) / 2);
+        } else if (studio.tool === "area" || studio.tool === "siteA" || studio.tool === "siteB") {
+          const w = Math.max(GRID, Math.abs(studio.drag.x1 - studio.drag.x0));
+          const d = Math.max(GRID, Math.abs(studio.drag.z1 - studio.drag.z0));
+          const y = studio.tool === "area"
+            ? 0.06
+            : rectSurfaceY(studio.spec, studio.drag.x0, studio.drag.z0, studio.drag.x1, studio.drag.z1) + 0.06;
+          studioGhost.visible = true;
           studioGhost.scale.set(w, 0.12, d);
-          studioGhost.position.set((studio.drag.x0 + studio.drag.x1) / 2, 0.06, (studio.drag.z0 + studio.drag.z1) / 2);
+          studioGhost.position.set((studio.drag.x0 + studio.drag.x1) / 2, y, (studio.drag.z0 + studio.drag.z1) / 2);
         } else {
           const w = Math.max(GRID, Math.abs(studio.drag.x1 - studio.drag.x0));
           const d = Math.max(GRID, Math.abs(studio.drag.z1 - studio.drag.z0));
@@ -5444,7 +6577,7 @@ function frame(now: number) {
         }
       } else if (isOpeningTool(studio.tool) || studio.tool === "ladder") {
         const ground = studioHit();
-        const wall = ground ? nearestBuildingWall(studio.spec, ground.x, ground.z, surfaceAt(studio.spec, ground.x, ground.z)) : null;
+        const wall = ground ? nearestBuildingWall(studio.spec, ground.x, ground.z, ground.y) : null;
         if (wall) {
           const pose = studio.tool === "ladder" ? ladderPose(wall) : openingPose(wall, studio.tool);
           studioGhost.visible = true;
@@ -5470,18 +6603,30 @@ function frame(now: number) {
             studioGhost.position.set(snap(hit.x), Math.max(SLAB_Y, surfaceAt(studio.spec, hit.x, hit.z)) - 0.08, snap(hit.z));
           } else if (studio.tool === "wall") {
             const foot = wallFootprint(hit.x, hit.z, hit.x, hit.z, studio.faceYaw);
-            const y = interiorYAt(studio.spec, foot.x, foot.z);
+            const y = interiorYAt(studio.spec, foot.x, foot.z, hit.y);
             const h = wallHeightAt(studio.spec, foot.x, foot.z, y);
             studioGhost.scale.set(foot.w, h, foot.d);
             studioGhost.position.set(foot.x, y + h / 2, foot.z);
           } else if (studio.tool === "area") {
             studioGhost.scale.set(STAMP, 0.12, STAMP);
             studioGhost.position.set(snapCell(hit.x), 0.06, snapCell(hit.z));
+          } else if (studio.tool === "siteA" || studio.tool === "siteB") {
+            const gx = snapCell(hit.x);
+            const gz = snapCell(hit.z);
+            studioGhost.scale.set(GRID, 0.12, GRID);
+            studioGhost.position.set(gx, surfaceAt(studio.spec, gx, gz) + 0.06, gz);
+          } else if (studio.tool === "ramp") {
+            const dir = wallFromClimb(dirFromYaw(studio.faceYaw));
+            const alongX = dir === "e" || dir === "w";
+            const sx = alongX ? 4 : 2;
+            const sz = alongX ? 2 : 4;
+            studioGhost.scale.set(sx, RAMP_RISE, sz);
+            studioGhost.position.set(snap(hit.x), RAMP_RISE / 2, snap(hit.z));
           } else {
             const [sx, sy, sz] = ghostSize(studio.tool, STAMP, STAMP);
             const gx = studio.tool === "crate" ? snapCell(hit.x) : snap(hit.x);
             const gz = studio.tool === "crate" ? snapCell(hit.z) : snap(hit.z);
-            const y = isRectTool(studio.tool) ? surfaceAt(studio.spec, hit.x, hit.z) : 0;
+            const y = studioStampY(gx, gz);
             studioGhost.scale.set(sx, sy, sz);
             studioGhost.position.set(gx, y + sy / 2, gz);
           }
@@ -5494,15 +6639,43 @@ function frame(now: number) {
     lockerPawn.visible = false;
   }
 
+  renderer.autoClear = true;
   if (locker.on) {
-    // Frame the model in the area beside (or above) the customization panel.
-    const stacked = innerWidth <= 760;
-    const dx = stacked ? 0 : -Math.min(innerWidth * 0.23, 275);
-    const dy = stacked ? innerHeight * 0.24 : 0;
-    camera.setViewOffset(innerWidth, innerHeight, dx, dy, innerWidth, innerHeight);
+    const prevExposure = renderer.toneMappingExposure;
+    renderer.toneMappingExposure = 1.18;
+    renderer.setClearColor(0x0c0e0a, 1);
+    renderer.clear();
+    renderLockerDetail();
+    renderLockerPip();
+    renderer.toneMappingExposure = prevExposure;
+  } else {
+    const glassVm = RIFLES[rifleKind].glass && rifles[rifleKind].root.visible && (watching ? lastReelAds : ads);
+    if (glassVm) {
+      const savedFov = camera.fov;
+      const savedNear = camera.near;
+      camera.layers.set(0);
+      renderer.render(scene, camera);
+      camera.fov = VM_FOV;
+      camera.near = VM_NEAR;
+      camera.updateProjectionMatrix();
+      camera.layers.set(VM_LAYER);
+      renderer.autoClear = false;
+      renderer.clearDepth();
+      renderer.render(scene, camera);
+      renderer.autoClear = true;
+      camera.fov = savedFov;
+      camera.near = savedNear;
+      camera.updateProjectionMatrix();
+      camera.layers.enable(0);
+      camera.layers.enable(VM_LAYER);
+    } else {
+      renderer.render(scene, camera);
+    }
+    if (onJoinScreen()) {
+      tickGunPreview(dt);
+      renderGunPreview();
+    }
   }
-  renderer.render(scene, camera);
-  if (locker.on) camera.clearViewOffset();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
