@@ -3,8 +3,9 @@ import * as THREE from "three";
 import { applyLookChoice, DEFAULT_LOOK, LOOK_SLOTS } from "../src/look.ts";
 import { buildPawn, meshStyle, poseStance, setPawnHeldVisible } from "../src/pawn.ts";
 import { pawnHitMeshes } from "../src/combat.ts";
+import { carriedKar } from "../src/rifleModel.ts";
 import { sculptHead } from "../src/pawns/rifleman/head.ts";
-import { boot, leg, rifle, sleeves, uniform } from "../src/pawns/rifleman/kit.ts";
+import { boot, leg, sleeves, uniform } from "../src/pawns/rifleman/kit.ts";
 
 assert.equal(meshStyle.current, "rifleman");
 const root = new THREE.Group();
@@ -37,10 +38,10 @@ for (const slot of LOOK_SLOTS) {
     tested++;
   }
 }
-const weapon = rifle().mesh(material);
-weapon.geometry.computeBoundingBox();
-assert.ok(weapon.geometry.boundingBox!.min.z < -1);
-weapon.geometry.dispose();
+const weapon = carriedKar();
+const bounds = new THREE.Box3().setFromObject(weapon);
+assert.ok(bounds.min.z < -1 && Math.abs(bounds.max.z) < .01);
+weapon.traverse(obj => { if (obj instanceof THREE.Mesh) obj.geometry.dispose(); });
 material.dispose();
 const head = root.userData.head as THREE.Mesh;
 const height = () => head.getWorldPosition(new THREE.Vector3()).y;

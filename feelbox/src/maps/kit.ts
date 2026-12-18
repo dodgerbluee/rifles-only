@@ -249,7 +249,8 @@ export function sky(scene: THREE.Scene, horizon: string, zenith: string, radius 
       varying vec3 vP;
       void main() {
         vP = position;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        // Keep the sky at the far plane even with the shorter play camera.
+        gl_Position = (projectionMatrix * modelViewMatrix * vec4(position, 1.0)).xyww;
       }
     `,
     fragmentShader: paintedSky,

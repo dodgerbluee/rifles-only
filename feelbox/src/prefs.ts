@@ -8,6 +8,8 @@ import {
 } from "./crosshair";
 
 const KEY = "rifles-only-prefs";
+// Older clients wrote the previous default on every save, even without a figure selection.
+const FIGURE_VERSION = 1;
 const KEY_RE = /^rk_[a-f0-9]{32}$/;
 
 export type Prefs = {
@@ -57,7 +59,7 @@ function load(): Prefs {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return { ...defaults, look: { ...firstKit }, crosshairs: parseCrosshairBank(FACTORY_CROSSHAIRS, 0).crosshairs };
-    const p = JSON.parse(raw) as Partial<Prefs> & { lookId?: string };
+    const p = JSON.parse(raw) as Partial<Prefs> & { figureVersion?: number };
     const lookId = typeof p.lookId === "string" ? p.lookId.trim().slice(0, 64) : "";
     const look = parseLook(lookId || p.look) ?? parseLook(p.look) ?? parseLook(p.skin) ?? { ...DEFAULT_LOOK };
     const bank = parseCrosshairBank(p.crosshairs, p.crosshairSlot);
@@ -69,7 +71,7 @@ function load(): Prefs {
       team: p.team === "stone" || p.team === "ember" ? p.team : undefined,
       look,
       lookId: lookId || packLook(look),
-      meshStyle: parseMeshId(p.meshStyle) ?? "rifleman",
+      meshStyle: p.figureVersion === FIGURE_VERSION ? parseMeshId(p.meshStyle) ?? defaults.meshStyle : defaults.meshStyle,
       skin: skinFromLook(look),
       loadout: parseLoadout(p.loadout),
       crosshairSlot: bank.crosshairSlot,
@@ -95,7 +97,7 @@ export function savePrefs() {
   prefs.skin = skinFromLook(prefs.look);
   prefs.lookId = packLook(prefs.look);
   if (prefs.playerKey && !KEY_RE.test(prefs.playerKey)) prefs.playerKey = "";
-  localStorage.setItem(KEY, JSON.stringify({ ...prefs, look: prefs.look, lookId: prefs.lookId }));
+  localStorage.setItem(KEY, JSON.stringify({ ...prefs, figureVersion: FIGURE_VERSION }));
   for (const fn of saveHooks) fn();
 }
 

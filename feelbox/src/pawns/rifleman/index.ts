@@ -1,14 +1,14 @@
+import { carriedKar } from "../../rifleModel";
 import * as T from "three";
 import type { Team } from "../../match";
 import type { PawnParts, PawnSkin } from "../../pawn";
 import { resolveLook, packLook, skinFromLook, type Appearance } from "../../look";
 import { material, portraitMaterial } from "./geometry";
 import { sculptHead } from "./head";
-import { boot, uniform, sleeves, leg, rifle } from "./kit";
+import { boot, uniform, sleeves, leg } from "./kit";
 
 const hidden = new T.MeshBasicMaterial({ visible: false });
 const headFinish = portraitMaterial();
-const steelFinish = material(0.53, 0.24);
 
 export function buildRifleman(
   root: T.Group,
@@ -90,7 +90,7 @@ export function buildRifleman(
     arms.position.set(0, -0.19, 0.05);
     shoulders.add(arms);
     head.add(sculptHead(look, dye, accent).mesh(headFinish));
-    held.add(rifle().mesh(steelFinish));
+    held.add(carriedKar());
   }
   Object.assign(root.userData, {
     body,
