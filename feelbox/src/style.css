@@ -2664,3 +2664,102 @@ body.studio.studio-pan #view {
 #studio-status {
   color: #e8d9a8;
 }
+
+/* Dusk palette shared by the server browser, locker and match overlay. */
+:root {
+  --ink: #152037;
+  --paper: #fff5df;
+  --sky: #94daff;
+  --sun: #ff9776;
+  --panel: rgb(19 30 54 / 88%);
+}
+
+body {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+#start {
+  background:
+    linear-gradient(105deg, #101c34 8%, #182a47ed 42%, transparent 85%),
+    radial-gradient(circle at 83% 34%, #ffedc9 0 7vw, transparent 7.1vw),
+    linear-gradient(163deg, transparent 65%, #405278 65.1% 72%, #263757 72.1%),
+    linear-gradient(22deg, #526288 38%, transparent 38.1%),
+    linear-gradient(#4776ae, #feb18d 62%, #fbd6af);
+}
+
+#start .title {
+  font-size: clamp(34px, 5vw, 62px);
+  font-style: italic;
+  font-weight: 850;
+  letter-spacing: -0.045em;
+  color: var(--paper);
+}
+
+#start .kicker {
+  color: var(--sky);
+  font-weight: 800;
+  border-left: 4px solid var(--sun);
+  padding-left: 9px;
+}
+
+#start-blurb, #start .server-empty, .vital-top, .vital-meta, .map-head, #round-tag {
+  color: #d3e3fa;
+}
+
+#match-bar, #vitals, #minimap-wrap, #score-wrap, .board-panel, #locker,
+#open-settings, #home-actions button, #server-list .server-row, #locker-back {
+  background: var(--panel);
+  border-color: #96caff52;
+  color: var(--paper);
+}
+
+#match-bar {
+  border-inline: 4px solid var(--sun);
+  border-right-color: var(--sky);
+  font-variant-numeric: tabular-nums;
+}
+
+#ember-score { color: var(--sun); }
+#stone-score { color: var(--sky); }
+#hp-num, #ammo, #ember-score, #stone-score { font-style: italic; font-weight: 800; }
+
+#home-actions button, #server-list .server-row {
+  border-left: 4px solid var(--sky);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%);
+}
+
+#home-actions button:hover, #server-list .server-row:hover:not(:disabled),
+.locker-opts button.on, .locker-secs button.on, #locker-kits button.on, #locker-sides button.on {
+  background: #314b72;
+  color: white;
+  border-color: var(--sun);
+}
+
+body.locker #start {
+  background: linear-gradient(90deg, #121e36 0%, #152342de 31%, transparent 67%);
+}
+
+body.locker #start > #locker, body.locker #start > .start-top {
+  width: min(44vw, 480px);
+}
+
+#locker {
+  padding: 12px;
+  border-left: 3px solid var(--sky);
+}
+
+#locker button:not(.on), #locker input {
+  background: var(--ink);
+  color: #dfebff;
+  border-color: #627596;
+}
+
+@media (max-width: 760px) {
+  body.locker #start {
+    padding: 50vh 12px 12px;
+    background: linear-gradient(0deg, #121e36 42%, transparent 55%);
+  }
+  body.locker #start > .start-top { display: none; }
+  body.locker #start > #locker { width: 100%; }
+}

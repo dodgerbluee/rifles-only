@@ -1,3 +1,4 @@
+import { paintedSky } from "../illustration";
 import * as THREE from "three";
 import { makeTextures, surf, type TexPack } from "../textures";
 import type { Aabb, Site, World } from "../world";
@@ -279,16 +280,7 @@ export function sky(scene: THREE.Scene, horizon: string, zenith: string, radius 
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
-    fragmentShader: `
-      varying vec3 vP;
-      uniform vec3 uH;
-      uniform vec3 uZ;
-      void main() {
-        float h = normalize(vP).y;
-        vec3 col = mix(uH, uZ, smoothstep(-0.08, 0.62, h));
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
+    fragmentShader: paintedSky,
   });
   const mesh = new THREE.Mesh(g, mat);
   mesh.name = "sky";

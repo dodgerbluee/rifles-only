@@ -1,3 +1,4 @@
+import { finishMap } from "./finish";
 import * as THREE from "three";
 import { buildWorld, type World } from "../world";
 import { buildCove } from "./cove";
@@ -27,6 +28,12 @@ export function specForMap(id: string): LayoutSpec | undefined {
 }
 
 export function buildMap(scene: THREE.Scene, id: MapId): World {
+  const world = buildBase(scene, id);
+  if (typeof document !== "undefined") finishMap(scene, world);
+  return world;
+}
+
+function buildBase(scene: THREE.Scene, id: MapId): World {
   if (id === "harbor") return buildHarbor(scene);
   if (id === "cove") return buildCove(scene);
   if (id === "parish") return buildParish(scene);

@@ -341,7 +341,7 @@ const locker = {
   team: (prefs.team ?? "ember") as "ember" | "stone",
   zoom: 1,
   dist: 1.62,
-  theta: 1.02,
+  theta: 1.47,
   phi: Math.PI,
   aimY: 1.52,
   fov: 34,
@@ -1423,6 +1423,7 @@ function dressLockerPawn() {
   held.scale.setScalar(4.2);
   held.position.set(0.4, 1.02, 0.1);
   held.rotation.set(0.2, 0.35, -0.2);
+  held.name = "locker-melee";
   lockerPawn.add(held);
   lockerPawn.visible = true;
 }
@@ -1444,12 +1445,12 @@ function lockerCamTarget() {
 function applyLockerCam() {
   const { dist, theta, phi, aimY, fov } = locker;
   camera.position.set(
-    dist * Math.sin(theta) * Math.sin(phi),
+    dist * Math.sin(phi) * Math.sin(theta),
     aimY + dist * Math.cos(theta),
-    dist * Math.sin(theta) * Math.cos(phi),
+    dist * Math.cos(phi) * Math.sin(theta),
   );
   camera.lookAt(0, aimY, 0);
-  camera.fov = fov;
+  camera.fov = innerWidth <= 760 ? fov * 1.75 : fov;
   camera.near = 0.12;
   camera.far = 80;
   camera.updateProjectionMatrix();
@@ -1457,16 +1458,16 @@ function applyLockerCam() {
 
 function rebuildLocker() {
   wipeMapMeshes();
-  scene.background = new THREE.Color(0x121410);
+  scene.background = new THREE.Color(0x536c96);
   scene.fog = null;
-  scene.add(new THREE.HemisphereLight(0xc8c0b4, 0x2a2824, 1));
-  const sun = new THREE.DirectionalLight(0xe8e0d4, 0.9);
-  sun.position.set(3.4, 9, 5);
+  scene.add(new THREE.HemisphereLight(0xfff1e6, 0x97b4eb, 1.8));
+  const sun = new THREE.DirectionalLight(0xffe3c7, 1.7);
+  sun.position.set(3.4, 9, -5);
   sun.castShadow = true;
   scene.add(sun);
   const floor = new THREE.Mesh(
     new THREE.CircleGeometry(7, 40),
-    new THREE.MeshStandardMaterial({ color: 0x1a1c16, roughness: 0.92, metalness: 0.04 }),
+    new THREE.MeshStandardMaterial({ color: 0x394b70, roughness: 0.92, metalness: 0.04 }),
   );
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
@@ -2718,7 +2719,7 @@ addEventListener("mousemove", (e) => {
   if (locker.on) {
     if (locker.dragging) {
       locker.phi -= e.movementX * 0.008;
-      locker.theta = Math.max(0.12, Math.min(1.2, locker.theta - e.movementY * 0.008));
+      locker.theta = Math.max(0.48, Math.min(2.12, locker.theta - e.movementY * 0.008));
     }
     return;
   }
@@ -5239,12 +5240,14 @@ function frame(now: number) {
     arm.root.visible = false;
     studioGhost.visible = false;
     lockerPawn.visible = true;
+    const held = lockerPawn.getObjectByName("locker-melee");
+    if (held) held.visible = locker.slot === "melee";
     const want = lockerCamTarget();
     const ease = 1 - Math.exp(-dt * 8);
     locker.dist += (want.dist - locker.dist) * ease;
     locker.aimY += (want.aimY - locker.aimY) * ease;
     locker.fov += (want.fov - locker.fov) * ease;
-    if (!locker.dragging) locker.phi += dt * 0.2;
+
     applyLockerCam();
   } else if (studio.on) {
     if (studio.drag?.mode !== "peg") studioPeg.visible = false;
@@ -5491,7 +5494,15 @@ function frame(now: number) {
     lockerPawn.visible = false;
   }
 
+  if (locker.on) {
+    // Frame the model in the area beside (or above) the customization panel.
+    const stacked = innerWidth <= 760;
+    const dx = stacked ? 0 : -Math.min(innerWidth * 0.23, 275);
+    const dy = stacked ? innerHeight * 0.24 : 0;
+    camera.setViewOffset(innerWidth, innerHeight, dx, dy, innerWidth, innerHeight);
+  }
   renderer.render(scene, camera);
+  if (locker.on) camera.clearViewOffset();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
