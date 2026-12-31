@@ -25,6 +25,18 @@ export function worldToRadar(
   };
 }
 
+/** Largest map size inside the box with the world's own proportions, so nothing is letterboxed. */
+export function radarSize(
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number },
+  boxW: number,
+  boxH: number,
+) {
+  const worldW = Math.max(1, bounds.maxZ - bounds.minZ);
+  const worldH = Math.max(1, bounds.maxX - bounds.minX);
+  const scale = Math.min(boxW / worldW, boxH / worldH);
+  return { w: Math.round(worldW * scale), h: Math.round(worldH * scale) };
+}
+
 /** Canvas-space look vector after rotating a north-pointing chevron. */
 export function radarLook(yaw: number) {
   const a = radarHeading(yaw);

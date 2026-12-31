@@ -12,6 +12,7 @@ import {
 } from "./look";
 import type { Team } from "./match";
 import { buildPawn, pawnStyle, meshStyle } from "./pawn";
+import { studioEnvironment, studioLights } from "./studioLight";
 
 const SIZE = 112;
 const cache = new Map<string, string>();
@@ -35,14 +36,13 @@ function ensure() {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.2;
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x1a1c14);
-  scene.add(new THREE.HemisphereLight(0xe8e0d0, 0x2a2820, 1.35));
-  const sun = new THREE.DirectionalLight(0xfff2e0, 1.25);
-  sun.position.set(2.6, 7.5, 4.2);
-  scene.add(sun);
-  const fill = new THREE.DirectionalLight(0xb0c0d8, 0.5);
-  fill.position.set(-3, 2.4, -2);
-  scene.add(fill);
+  scene.background = new THREE.Color(0x141920);
+  scene.environment = studioEnvironment(renderer, "studio");
+  studioLights(scene);
+  // Faces look down -Z, so the soft front light sits there.
+  const front = new THREE.DirectionalLight(0xdfe8ff, 2.4);
+  front.position.set(-1.8, 3.4, -4);
+  scene.add(front);
   cam = new THREE.PerspectiveCamera(36, 1, 0.08, 40);
   root = new THREE.Group();
   scene.add(root);

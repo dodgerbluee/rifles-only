@@ -1,0 +1,16 @@
+#reel { position: fixed; inset: 0; z-index: 60; display: grid; grid-template-rows: 11vh 1fr 11vh; pointer-events: none; }
+#reel[hidden] { display: none; }
+#reel > i { background: #000; grid-row: 1; }
+#reel > i:last-child { grid-row: 3; }
+#reel button { position: absolute; right: 2.4vw; bottom: 3.6vh; padding: .5em .9em; border: 0; background: none; color: rgb(255 255 255 / .62); font: inherit; font-size: 14px; cursor: pointer; pointer-events: auto; }
+#reel button:hover, #reel button:focus-visible { color: #fff; }
+#reel kbd { margin-left: .5em; font: inherit; opacity: .6; }
+.reel-card { grid-row: 2; align-self: end; padding: 0 5vw 6vh; color: #f3ede1; display: grid; gap: .5rem; text-shadow: 0 2px 24px rgb(0 0 0 / .55); }
+.reel-card b { font-size: clamp(44px, 7.4vw, 132px); line-height: .88; font-weight: 700; letter-spacing: -.015em; }
+.reel-card b:empty, .reel-card span:empty { display: none; }
+.reel-card span { font-size: clamp(18px, 1.7vw, 30px); max-width: 32em; }
+#reel.on .reel-card > * { animation: reel-in 1.1s cubic-bezier(.16, 1, .3, 1) both; }
+#reel.on .reel-card span { animation-delay: .35s; }
+@keyframes reel-in { from { opacity: 0; transform: translateY(18px); } }
+body.reel #start, body.reel #hud { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) { #reel.on .reel-card > * { animation: none; } }

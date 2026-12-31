@@ -6,6 +6,7 @@ import * as THREE from "three";
 import { makeMelee } from "./knife-variants";
 import { PRIMARY_IDS, type SecondaryId } from "./loadout";
 import { prefs } from "./prefs";
+import { studioEnvironment, studioLights } from "./studioLight";
 import { RIFLES, makeKar98, makeKar98Two, makeKar98Scoped, makeMosin, isRifleId, poseAdsMask } from "./weapons";
 
 type PreviewKind = "sight" | "inspect";
@@ -24,11 +25,11 @@ const rifles = {
 } as const;
 
 const scene = new THREE.Scene();
-scene.add(new THREE.HemisphereLight(0xe8e0d0, 0x3a3c34, 1.15));
-const key = new THREE.DirectionalLight(0xfff6e8, 1.35);
-key.position.set(0.6, 1.1, 0.8);
-scene.add(key);
-scene.add(new THREE.AmbientLight(0x6a6860, 0.35));
+const studio = new THREE.Group();
+studioLights(studio);
+scene.add(studio);
+let studioEnv: THREE.Texture | null = null;
+let duskEnv: THREE.Texture | null = null;
 
 const stage = new THREE.Group();
 scene.add(stage);
@@ -41,30 +42,29 @@ for (const id of PRIMARY_IDS) {
 
 const world = new THREE.Group();
 world.visible = false;
-world.add(
-  new THREE.Mesh(
-    new THREE.SphereGeometry(8, 20, 14),
-    new THREE.MeshBasicMaterial({ color: 0x6a6e64, side: THREE.BackSide }),
-  ),
-);
 {
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(28, 28),
-    new THREE.MeshLambertMaterial({ color: 0x9a968c }),
-  );
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.55;
-  world.add(ground);
-  const plaster = new THREE.MeshLambertMaterial({ color: 0x8a8478 });
-  const brick = new THREE.MeshLambertMaterial({ color: 0x7a5a48 });
-  const hut = (x: number, z: number, w: number, h: number, d: number, mat: THREE.Material) => {
+  // A dim snowbound street to look down the sights at.
+  const snow = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshStandardMaterial({ color: 0xc4cedf, roughness: 0.9 }));
+  snow.rotation.x = -Math.PI / 2;
+  snow.position.y = -0.55;
+  world.add(snow);
+  const wall = new THREE.MeshStandardMaterial({ color: 0x3a3634, roughness: 0.95 });
+  const roof = new THREE.MeshStandardMaterial({ color: 0xaebcd2, roughness: 0.95 });
+  const pane = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(4, 1.9, 0.6) });
+  const block = (mat: THREE.Material, x: number, y: number, z: number, w: number, h: number, d: number) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    m.position.set(x, h * 0.5 - 0.55, z);
+    m.position.set(x, y - 0.55, z);
     world.add(m);
   };
-  hut(-1.4, -4.6, 1.5, 1.15, 1.3, plaster);
-  hut(1.7, -5.4, 1.9, 1.7, 1.5, brick);
-  hut(0.1, -7.2, 2.6, 0.72, 1.9, plaster);
+  for (const [x, z, w, h, d] of [[-2.6, -7, 2.4, 2.1, 3], [2.9, -8, 2.6, 2.7, 3], [-0.7, -15, 4, 1.8, 2], [4.4, -14, 3, 3.2, 3]] as const) {
+    block(wall, x, h / 2, z, w, h, d);
+    block(roof, x, h + 0.06, z, w + 0.2, 0.14, d + 0.2);
+    for (let i = -1; i <= 1; i += 2) block(pane, x + i * w * 0.24, h * 0.55, z + d / 2 + 0.01, 0.24, 0.36, 0.02);
+  }
+  world.add(new THREE.HemisphereLight(0x8fa8d8, 0x5a6278, 1.1));
+  const lamp = new THREE.PointLight(0xffa04a, 14, 12);
+  lamp.position.set(-1, 1.2, -6);
+  world.add(lamp);
 }
 scene.add(world);
 
@@ -78,6 +78,7 @@ let renderer: THREE.WebGLRenderer | null = null;
 let panes: Pane[] = [];
 let spin = 0.6;
 let visible = false;
+let aspect = 2;
 
 function refreshKnife() {
   const on = knife.visible;
@@ -105,7 +106,9 @@ export function bindGunPreview() {
   renderer.setClearColor(0x000000, 0);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = 1.15;
+  studioEnv = studioEnvironment(renderer, "studio");
+  duskEnv = studioEnvironment(renderer, "dusk");
 }
 
 export function syncGunPreviews(root: HTMLElement | null) {
@@ -129,15 +132,16 @@ function pose(id: SecondaryId, kind: PreviewKind) {
   for (const rifleId of PRIMARY_IDS) rifles[rifleId].root.visible = false;
   knife.visible = false;
   world.visible = false;
+  studio.visible = true;
+  scene.environment = studioEnv;
+  scene.background = null;
   camera.far = 8;
   if (id === "knife") {
     knife.visible = true;
-    knife.position.set(0, 0.02, 0);
-    knife.rotation.set(0.18, spin, -0.08);
-    camera.fov = 36;
-    camera.near = 0.02;
-    camera.position.set(0.22, 0.1, 0.28);
-    camera.lookAt(0, 0.02, 0);
+    // Laid across the card, turning just enough to run light down the blade.
+    knife.position.set(0, 0, 0);
+    knife.rotation.set(0.25, 0.35 * Math.sin(spin * 1.3), aspect < 0.9 ? -0.42 : -Math.PI / 2 + 0.16);
+    frame(aspect < 0.9 ? 0.1 : 0.21, aspect < 0.9 ? 0.18 : 0.075, _side.set(0, 0.1, 1), aspect < 0.9 ? _mid.set(0.03, 0.055, 0) : _mid.set(0.055, 0, 0));
     return;
   }
   if (!isRifleId(id)) return;
@@ -145,6 +149,8 @@ function pose(id: SecondaryId, kind: PreviewKind) {
   poseAdsMask(hold, false);
   if (kind === "sight") {
     world.visible = true;
+    studio.visible = false;
+    scene.environment = scene.background = duskEnv;
     camera.far = 24;
     if (RIFLES[id].glass) {
       camera.fov = 26;
@@ -166,11 +172,26 @@ function pose(id: SecondaryId, kind: PreviewKind) {
   }
   hold.root.visible = true;
   hold.root.position.set(0, 0, 0);
-  hold.root.rotation.set(0.12, spin, 0.04);
-  camera.fov = 38;
+  hold.root.rotation.set(0, 0, 0);
+  // Bolt side, filling the card end to end, swaying so the steel stays alive.
+  // Squarer cards get a rising three-quarter view, which fills them better.
+  const square = aspect < 1.8;
+  const yaw = Math.PI / 2 + (square ? -0.62 : 0) + (square ? 0.16 : 0.3) * Math.sin(spin * 0.8);
+  if (square) hold.root.rotation.x = 0.3;
+  frame(square ? 0.36 : 0.45, 0.12, _side.set(Math.sin(yaw), 0.2, Math.cos(yaw)), _mid.set(0, square ? 0.03 : 0, -0.165));
+}
+
+const _side = new THREE.Vector3();
+const _mid = new THREE.Vector3();
+
+/** Back the camera off along `dir` until a half-width and half-height both fit. */
+function frame(halfW: number, halfH: number, dir: THREE.Vector3, at: THREE.Vector3) {
+  camera.fov = 24;
   camera.near = 0.05;
-  camera.position.set(0.42, 0.16, 0.58);
-  camera.lookAt(0, 0.02, -0.12);
+  const t = Math.tan((camera.fov * Math.PI) / 360);
+  const d = Math.max(halfW / (t * aspect), halfH / t) + 0.05;
+  camera.position.copy(at).addScaledVector(dir.normalize(), d);
+  camera.lookAt(at);
 }
 
 function blit(dest: HTMLCanvasElement) {
@@ -193,7 +214,11 @@ function blit(dest: HTMLCanvasElement) {
   const ctx = dest.getContext("2d");
   if (!ctx) return;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, w, h);
+  const back = ctx.createRadialGradient(w * 0.5, h * 0.42, 0, w * 0.5, h * 0.5, w * 0.62);
+  back.addColorStop(0, "#2b323d");
+  back.addColorStop(1, "#0b0d12");
+  ctx.fillStyle = back;
+  ctx.fillRect(0, 0, w, h);
   ctx.drawImage(gl, 0, 0, w, h);
 }
 
@@ -201,6 +226,7 @@ export function renderGunPreview() {
   if (!renderer || !visible) return;
   if (knife.userData.melee !== prefs.look.melee) refreshKnife();
   for (const pane of panes) {
+    aspect = Math.max(0.2, pane.canvas.clientWidth / Math.max(1, pane.canvas.clientHeight));
     pose(pane.id, pane.kind);
     blit(pane.canvas);
   }

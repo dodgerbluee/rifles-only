@@ -40,6 +40,7 @@ export type PackedSnap = {
   n?: number[][];
   o?: { kind: "smoke" | "frag" | "stun" | "flash"; x: number; y: number; z: number }[];
   h?: number[];
+  s?: number[][];
   x?: [string, string, number, number, string];
 };
 
@@ -301,6 +302,7 @@ export function packSnap(snap: Snapshot, buf: WireBuf, forceFull = false): Packe
   packed.n = (snap.nades ?? []).map((n) => [q(n.x, 100), q(n.y, 100), q(n.z, 100), idx(NADES, n.kind)]);
   if (pops.length) packed.o = pops;
   if (heads.length) packed.h = heads;
+  if (snap.shots?.length) packed.s = snap.shots.map((s) => [s.id, q(s.x, 10), q(s.y, 10), q(s.z, 10), q(s.tx, 10), q(s.ty, 10), q(s.tz, 10), s.flesh ? 1 : 0]);
 
   const eSig = extraSig(snap);
   if (full || eSig !== buf.extraSig) {
@@ -385,6 +387,7 @@ export function unpackSnap(msg: PackedSnap, prev: Snapshot | null): Snapshot {
         : (prev?.nades ?? []),
     pops: msg.o ?? [],
     headPops: msg.h ?? [],
+    shots: (msg.s ?? []).map((s) => ({ id: s[0] ?? 0, x: s[1] ?? 0, y: s[2] ?? 0, z: s[3] ?? 0, tx: s[4] ?? 0, ty: s[5] ?? 0, tz: s[6] ?? 0, flesh: !!s[7] })),
     endText: extra.endText,
     lastWinner: extra.lastWinner,
     mapId: extra.mapId,
