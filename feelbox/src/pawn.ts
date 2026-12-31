@@ -1,5 +1,4 @@
 import { addPortrait } from "./portrait";
-import { illustrate } from "./illustration";
 import * as THREE from "three";
 import { Detail } from "./detail";
 import type { Team } from "./match";
@@ -117,9 +116,7 @@ export function buildPawn(root: THREE.Group, team: Team, botId?: number, kit?: P
   if (pawnStyle.current !== "classic" && meshStyle.current !== "current") {
     const build = MESH_BUILDERS[meshStyle.current];
     if (build) {
-      const parts = build(root, team, botId, kit);
-      if (meshStyle.current !== "rifleman") illustrate(root);
-      return parts;
+      return build(root, team, botId, kit);
     }
   }
   clearGroup(root);
@@ -133,7 +130,6 @@ export function buildPawn(root: THREE.Group, team: Team, botId?: number, kit?: P
   for (const m of parts.hits) {
     if (!m.parent) root.add(m);
   }
-  illustrate(root);
   root.userData.body = parts.body;
   root.userData.bodyRestY = parts.body.position.y;
   root.userData.cloth = parts.cloth;
@@ -377,7 +373,7 @@ function limbsPawn(team: Team, look: Appearance): PawnParts {
   head.position.y = 1.62;
   const facePieces = head.children.length;
   dressHair(head, look.hair, k);
-  // Preserve the original raycast shapes while drawing the illustrated face.
+  // Preserve the original raycast shapes while drawing the sculpted face.
   if (typeof document !== "undefined") {
     head.material = new THREE.MeshStandardMaterial({ visible: false });
     for (const [index, part] of head.children.entries()) {

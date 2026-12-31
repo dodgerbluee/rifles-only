@@ -1,6 +1,7 @@
 /**
  * Dedicated Last Wire simulation. No renderer, no DOM. Every human is a remote.
  */
+import type { ShotFx } from "./net";
 import * as THREE from "three";
 import {
   addBotSlot,
@@ -212,6 +213,7 @@ export function createSim(opts?: {
   let vacant = humanCount(match) === 0;
   const roundKills: KillFeedItem[] = [];
   const pendingHeads: number[] = [];
+  const pendingShots: ShotFx[] = [];
   const cows: { id: number; until: number }[] = [];
   const peerKeys = new Map<number, string>();
   const homeKeys = new Map<number, string>();
@@ -612,12 +614,19 @@ export function createSim(opts?: {
     return true;
   }
 
+  /** Cosmetic: lets every client draw and hear the shot. Never feeds back into the match. */
+  function reportShot(id: number, from: THREE.Vector3, dir: THREE.Vector3, dist: number, flesh: boolean) {
+    if (pendingShots.length > 24) pendingShots.shift();
+    pendingShots.push({ id, x: from.x, y: from.y, z: from.z, tx: from.x + dir.x * dist, ty: from.y + dir.y * dist, tz: from.z + dir.z * dist, flesh });
+  }
+
   function botShoot(from: THREE.Vector3, dir: THREE.Vector3, _target: { id: number; team: string }, shooterId: number) {
     if (isCowed(shooterId)) return;
     interruptPlant(match, shooterId);
     noteShot(credit(shooterId));
     const worldHit = rayShot(from, dir, 80, world.colliders);
-    shotPeople(from, dir, worldHit, shooterId);
+    const flesh = shotPeople(from, dir, worldHit, shooterId);
+    reportShot(shooterId, from, dir, worldHit?.dist ?? 80, flesh);
   }
 
   function remoteMeleeAt(r: Remote, origin: THREE.Vector3, dir: THREE.Vector3): boolean {
@@ -652,7 +661,8 @@ export function createSim(opts?: {
     interruptPlant(match, r.slotId);
     noteShot(credit(r.slotId));
     const worldHit = rayShot(origin, dir, 120, world.colliders);
-    shotPeople(origin, dir, worldHit, r.slotId);
+    const flesh = shotPeople(origin, dir, worldHit, r.slotId);
+    reportShot(r.slotId, origin, dir, worldHit?.dist ?? 80, flesh);
     return true;
   }
 
@@ -1132,6 +1142,7 @@ export function createSim(opts?: {
         nades: activeNades(),
         pops: drainPops(),
         headPops: pendingHeads.splice(0),
+        shots: pendingShots.splice(0),
         endText: match.endText,
         lastWinner: match.lastWinner,
         mapId,

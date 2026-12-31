@@ -32,20 +32,34 @@ export function mountPodium(scene: THREE.Scene, world: World, places: PodiumPlac
   const cz = (minZ + maxZ) * 0.5;
   group = new THREE.Group();
   group.name = "mvp-podium";
+  // The camera looks along +Z, so +X is screen left: second place stands over its own card.
   const slots = [
-    { place: places[1], x: -3.6, h: 2.6, color: 0xc8d0d8 },
-    { place: places[0], x: 0, h: 4.2, color: 0xe8d090 },
-    { place: places[2], x: 3.6, h: 1.8, color: 0xc4844a },
+    { place: places[1], x: 3.6, h: 2.25, color: 0xc8d0d8 },
+    { place: places[0], x: 0, h: 2.9, color: 0xe8d090 },
+    { place: places[2], x: -3.6, h: 1.8, color: 0xc4844a },
   ];
   for (const s of slots) {
     if (!s.place) continue;
     const stand = new THREE.Mesh(
       new THREE.BoxGeometry(2.2, s.h, 2.2),
-      new THREE.MeshStandardMaterial({ color: s.color, roughness: 0.42, metalness: 0.38 }),
+      new THREE.MeshStandardMaterial({ color: 0x23262c, roughness: 0.62, metalness: 0.2 }),
     );
     stand.position.set(s.x, s.h * 0.5, 0);
     stand.castShadow = true;
+    stand.receiveShadow = true;
     group.add(stand);
+    // Metal cap, and a lit line in the winner's team colour under it.
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(2.34, 0.14, 2.34), new THREE.MeshStandardMaterial({ color: s.color, roughness: 0.28, metalness: 1 }));
+    cap.position.set(s.x, s.h - 0.07, 0);
+    cap.castShadow = cap.receiveShadow = true;
+    group.add(cap);
+    const ember = s.place.team === "ember";
+    const line = new THREE.Mesh(
+      new THREE.BoxGeometry(2.24, 0.07, 2.24),
+      new THREE.MeshStandardMaterial({ color: 0x050505, emissive: ember ? 0xff5a14 : 0x3cb4ff, emissiveIntensity: 5 }),
+    );
+    line.position.set(s.x, s.h - 0.24, 0);
+    group.add(line);
     const fig = new THREE.Group();
     buildPawn(fig, s.place.team, s.place.id, parseLook(s.place.look) ?? s.place.skin);
     poseStance(fig, "stand");
@@ -121,35 +135,20 @@ function nameplate(place: PodiumPlace) {
   c.height = 192;
   const g = c.getContext("2d");
   if (!g) return null;
-  g.fillStyle = "rgba(10, 11, 9, 0.86)";
-  roundRect(g, 8, 16, 752, 160, 18);
-  g.fill();
-  g.fillStyle = place.team === "ember" ? "#c45a30" : "#6a90b4";
-  g.fillRect(8, 16, 18, 160);
+  // No plate: the name floats over the figure like the HUD type does.
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.font = "700 64px sans-serif";
-  g.fillStyle = "#efe8d8";
-  g.fillText(who, 384, place.you ? 78 : 96, 680);
-  if (place.you) {
-    g.font = "800 32px sans-serif";
-    g.fillStyle = "#e8d9a8";
-    g.fillText("YOU", 384, 136);
-  }
+  g.shadowColor = "rgba(9, 13, 20, 0.9)";
+  g.shadowBlur = 18;
+  g.font = '700 extra-condensed 92px "Archivo Variable", sans-serif';
+  g.fillStyle = place.you ? "#f2a33c" : "#ece7db";
+  g.fillText(who, 384, 82, 700);
+  g.shadowBlur = 0;
+  g.fillStyle = place.team === "ember" ? "#ff6a3d" : "#8fd0f7";
+  g.fillRect(344, 146, 80, 6);
   const map = new THREE.CanvasTexture(c);
   map.colorSpace = THREE.SRGBColorSpace;
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false }));
   sprite.scale.set(2.4, 0.6, 1);
   return sprite;
-}
-
-function roundRect(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-  const rr = Math.min(r, w / 2, h / 2);
-  g.beginPath();
-  g.moveTo(x + rr, y);
-  g.arcTo(x + w, y, x + w, y + h, rr);
-  g.arcTo(x + w, y + h, x, y + h, rr);
-  g.arcTo(x, y + h, x, y, rr);
-  g.arcTo(x, y, x + w, y, rr);
-  g.closePath();
 }

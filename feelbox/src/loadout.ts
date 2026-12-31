@@ -18,7 +18,7 @@ export function botRifle(_id?: number): RifleId {
 }
 
 export const GUN_BLURB: Record<SecondaryId, string> = {
-  kar: "Iron sights · the CoD1 rifle",
+  kar: "Iron sights · fast to the shoulder",
   kar2: "Two-piece U · same hold as Kar",
   karscope: "Glass zoom · hold the line",
   mosin: "Peep sight · planted shot",

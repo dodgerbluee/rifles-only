@@ -49,13 +49,40 @@ export function requestJoin(name: string) {
   pendingJoin = name;
 }
 
+const PHASES: Record<string, string> = {
+  freeze: "Starting",
+  live: "In a round",
+  planted: "Wire live",
+  settle: "Round over",
+  bestplay: "Best play",
+  ending: "Round over",
+  matchover: "Match over",
+};
+
+const phaseName = (phase: string) => PHASES[phase] ?? phase;
+
+let playTarget: string | null = null;
+let listed = "";
+
+/** Play takes the first server that is up. The list below it is for choosing another. */
+export function paintHomePlay(servers: ListedServer[]) {
+  const btn = document.querySelector<HTMLButtonElement>("#home-play");
+  const sub = document.querySelector("#home-play-sub");
+  if (!btn || !sub) return;
+  const pick = servers.find((s) => s.online);
+  playTarget = pick?.name ?? null;
+  btn.disabled = !pick;
+  const line = pick ? `${pick.mapTitle}, ${pick.players} of ${pick.max} players` : "No server is online";
+  if (sub.textContent !== line) sub.textContent = line;
+}
+
 export function paintServerList(list: HTMLElement, servers: ListedServer[], onJoin: (name: string) => void) {
   list.replaceChildren();
   if (bootError) ensureBootNotice(list);
   if (!servers.length) {
     const p = document.createElement("p");
     p.className = "server-empty";
-    p.textContent = "No servers · start the game process";
+    p.textContent = "No servers are running. Start the game process to host one.";
     list.append(p);
     return;
   }
@@ -78,10 +105,10 @@ export function paintServerList(list: HTMLElement, servers: ListedServer[], onJo
     pop.textContent = `${s.players}/${s.max}`;
     const phase = document.createElement("span");
     phase.className = "s-phase";
-    phase.textContent = s.online ? s.phase : "offline";
+    phase.textContent = s.online ? phaseName(s.phase) : "Offline";
     const join = document.createElement("span");
     join.className = "s-join";
-    join.textContent = s.online ? "Join" : "Offline";
+    join.textContent = s.online ? "Join" : "";
     row.append(name, map, pop, phase, join);
     row.addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -108,8 +135,15 @@ export async function refreshLobby() {
   const list = document.querySelector<HTMLElement>("#server-list");
   if (!list || list.hidden) return;
   const servers = await fetchServers();
+  paintHomePlay(servers);
   if (list.hidden) return;
+  // Rebuilding on every poll would drop hover and keyboard focus.
+  const sig = JSON.stringify(servers) + bootError;
+  if (sig === listed && list.childElementCount) return;
+  listed = sig;
+  const focused = [...list.children].indexOf(document.activeElement as Element);
   paintServerList(list, servers, requestJoin);
+  if (focused >= 0) (list.children[focused] as HTMLElement | undefined)?.focus();
 }
 
 export function startLobby() {
@@ -121,6 +155,10 @@ export function startLobby() {
   });
   const list = document.querySelector<HTMLElement>("#server-list");
   list?.addEventListener("click", (e) => e.stopPropagation());
+  document.querySelector("#home-play")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (playTarget) requestJoin(playTarget);
+  });
   void refreshLobby();
   window.setInterval(() => {
     void refreshLobby();
@@ -133,5 +171,7 @@ export function __resetLobbyForTests() {
   identityOnChange = null;
   identityOnRegistered = null;
   bootError = "";
+  playTarget = null;
+  listed = "";
   started = false;
 }
