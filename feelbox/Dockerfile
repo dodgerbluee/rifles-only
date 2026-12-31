@@ -15,7 +15,9 @@ ENV PORT=8080
 ENV GAME_STATIC=dist
 ENV ROLE=lobby
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+# npm is only needed here, and its own packages carry known flaws.
+RUN apk upgrade --no-cache && npm ci --omit=dev \
+  && rm -rf /root/.npm /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/dist-game ./dist-game
 COPY --from=build /app/server.json ./server.json
