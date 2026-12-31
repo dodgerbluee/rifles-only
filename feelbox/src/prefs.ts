@@ -25,6 +25,7 @@ export type Prefs = {
   /** Saved character model selection. */
   meshStyle: MeshId;
   loadout: Loadout;
+  quality: "low" | "medium" | "high";
   crosshairSlot: number;
   crosshairs: Crosshair[];
 };
@@ -43,6 +44,7 @@ const defaults: Prefs = {
   lookId: packLook(firstKit),
   meshStyle: "rifleman",
   loadout: { ...DEFAULT_LOADOUT },
+  quality: "high",
   crosshairSlot: factoryBank.crosshairSlot,
   crosshairs: factoryBank.crosshairs,
 };
@@ -74,6 +76,7 @@ function load(): Prefs {
       meshStyle: p.figureVersion === FIGURE_VERSION ? parseMeshId(p.meshStyle) ?? defaults.meshStyle : defaults.meshStyle,
       skin: skinFromLook(look),
       loadout: parseLoadout(p.loadout),
+      quality: p.quality === "low" || p.quality === "medium" ? p.quality : "high",
       crosshairSlot: bank.crosshairSlot,
       crosshairs: bank.crosshairs,
     };

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { collideXZ, groundHeight, type Aabb } from "./world";
 
 const R = 0.32;
-const CELL = 1.2;
+const CELL = 0.6;
 const DIRS: [number, number, number][] = [
   [1, 0, 10],
   [-1, 0, 10],
@@ -13,28 +13,34 @@ const DIRS: [number, number, number][] = [
   [-1, 1, 14],
   [-1, -1, 14],
 ];
+/** Longest drop a bot will step off, and what it costs against walking round. */
+const DROP = 3.6;
+const DROP_COST = 90;
 
 export type Bounds = { minX: number; maxX: number; minZ: number; maxZ: number };
 
+/** A place to stand. One map cell can hold several, one per floor. */
+type Spot = {
+  id: number;
+  ix: number;
+  iz: number;
+  x: number;
+  y: number;
+  z: number;
+  /** Brushing a wall costs a little, so routes keep to the open. */
+  tight: number;
+  links: { to: Spot; w: number }[] | null;
+};
+
 type Grid = {
-  originX: number;
-  originZ: number;
-  cols: number;
-  rows: number;
-  y: Float32Array;
+  colliders: Aabb[];
+  bounds: Bounds;
+  cells: Map<number, Spot[]>;
+  near: Map<number, Aabb[]>;
+  count: number;
 };
 
 const grids = new WeakMap<Aabb[], Grid>();
-
-function occupy(colliders: Aabb[], x: number, z: number, yFrom: number, bounds: Bounds) {
-  if (x < bounds.minX + 0.55 || x > bounds.maxX - 0.55 || z < bounds.minZ + 0.55 || z > bounds.maxZ - 0.55) {
-    return null;
-  }
-  const y = groundHeight(colliders, x, z, R, yFrom);
-  const c = collideXZ(colliders, x, z, R + 0.08, y + 0.08, y + 1.7);
-  if (Math.hypot(c.x - x, c.z - z) > 0.1) return null;
-  return { x, y, z };
-}
 
 export function clearWalk(colliders: Aabb[], ax: number, az: number, ay: number, bx: number, bz: number) {
   const dist = Math.hypot(bx - ax, bz - az);
@@ -56,151 +62,191 @@ export function clearWalk(colliders: Aabb[], ax: number, az: number, ay: number,
   return Math.hypot(bx - x, bz - z) < 0.7;
 }
 
+const key = (ix: number, iz: number) => (ix + 512) * 4096 + iz + 512;
+const BIN = 4;
+
 function gridOf(colliders: Aabb[], bounds: Bounds): Grid {
-  const hit = grids.get(colliders);
-  if (hit) return hit;
-  const cols = Math.ceil((bounds.maxX - bounds.minX) / CELL) + 1;
-  const rows = Math.ceil((bounds.maxZ - bounds.minZ) / CELL) + 1;
-  const y = new Float32Array(cols * rows);
-  y.fill(Number.NaN);
-  for (let iz = 0; iz < rows; iz++) {
-    for (let ix = 0; ix < cols; ix++) {
-      const occ = occupy(colliders, bounds.minX + ix * CELL, bounds.minZ + iz * CELL, 0.15, bounds);
-      if (occ && occ.y < 1.4) y[iz * cols + ix] = occ.y;
-    }
+  let g = grids.get(colliders);
+  if (!g) grids.set(colliders, (g = { colliders, bounds, cells: new Map(), near: new Map(), count: 0 }));
+  return g;
+}
+
+/** Colliders that can matter within a couple of metres of here. */
+function around(g: Grid, x: number, z: number) {
+  const bx = Math.floor(x / BIN);
+  const bz = Math.floor(z / BIN);
+  const k = key(bx, bz);
+  let list = g.near.get(k);
+  if (!list) {
+    const pad = 1.6;
+    list = g.colliders.filter(
+      (b) => b.max.x > bx * BIN - pad && b.min.x < (bx + 1) * BIN + pad && b.max.z > bz * BIN - pad && b.min.z < (bz + 1) * BIN + pad,
+    );
+    g.near.set(k, list);
   }
-  const grid = { originX: bounds.minX, originZ: bounds.minZ, cols, rows, y };
-  grids.set(colliders, grid);
-  return grid;
+  return list;
 }
 
-function openY(g: Grid, ix: number, iz: number) {
-  if (ix < 0 || iz < 0 || ix >= g.cols || iz >= g.rows) return Number.NaN;
-  return g.y[iz * g.cols + ix]!;
+function spotAt(g: Grid, ix: number, iz: number, fromY: number): Spot | null {
+  const { bounds: b } = g;
+  const x = b.minX + ix * CELL;
+  const z = b.minZ + iz * CELL;
+  if (x < b.minX + 0.55 || x > b.maxX - 0.55 || z < b.minZ + 0.55 || z > b.maxZ - 0.55) return null;
+  const boxes = around(g, x, z);
+  const y = groundHeight(boxes, x, z, R, fromY);
+  const k = key(ix, iz);
+  let floors = g.cells.get(k);
+  if (!floors) g.cells.set(k, (floors = []));
+  const hit = floors.find((s) => Math.abs(s.y - y) < 0.2);
+  if (hit) return hit;
+  const free = collideXZ(boxes, x, z, R, y + 0.08, y + 1.7);
+  if (Math.hypot(free.x - x, free.z - z) > 0.04) return null;
+  const wide = collideXZ(boxes, x, z, R + 0.2, y + 0.08, y + 1.7);
+  // An open edge beside you: fine to use, better to keep off.
+  const edge = [[0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]].some(([dx, dz]) => groundHeight(boxes, x + dx!, z + dz!, 0.05, y) < y - 0.9);
+  const spot: Spot = { id: g.count++, ix, iz, x, y, z, tight: (Math.hypot(wide.x - x, wide.z - z) > 0.02 ? 6 : 0) + (edge ? 14 : 0), links: null };
+  floors.push(spot);
+  return spot;
 }
 
-function toCell(g: Grid, x: number, z: number) {
-  return {
-    ix: Math.max(0, Math.min(g.cols - 1, Math.round((x - g.originX) / CELL))),
-    iz: Math.max(0, Math.min(g.rows - 1, Math.round((z - g.originZ) / CELL))),
-  };
+/** Walk the hop with the game's own collision. Returns the height you arrive at. */
+function hop(g: Grid, a: Spot, bx: number, bz: number) {
+  const boxes = around(g, a.x, a.z);
+  const steps = Math.ceil(Math.hypot(bx - a.x, bz - a.z) / 0.15);
+  let y = a.y;
+  for (let i = 1; i <= steps; i++) {
+    const x = a.x + ((bx - a.x) * i) / steps;
+    const z = a.z + ((bz - a.z) * i) / steps;
+    let c = collideXZ(boxes, x, z, R, y + 0.08, y + 1.7);
+    if (Math.hypot(c.x - x, c.z - z) > 0.04) {
+      // Feet against a tread: touching it is what lifts you.
+      const up = groundHeight(boxes, c.x, c.z, R + 0.01, y);
+      if (up <= y + 0.02) return null;
+      y = up;
+      c = collideXZ(boxes, x, z, R, y + 0.08, y + 1.7);
+      if (Math.hypot(c.x - x, c.z - z) > 0.04) return null;
+    }
+    const next = groundHeight(boxes, x, z, R, y);
+    if (y - next > DROP) return null;
+    y = next;
+  }
+  return y;
 }
 
-function atCell(g: Grid, ix: number, iz: number) {
-  return { x: g.originX + ix * CELL, z: g.originZ + iz * CELL };
+function linksOf(g: Grid, s: Spot) {
+  if (s.links) return s.links;
+  s.links = [];
+  for (const [dx, dz, w] of DIRS) {
+    const y = hop(g, s, s.x + dx * CELL, s.z + dz * CELL);
+    if (y === null) continue;
+    const to = spotAt(g, s.ix + dx, s.iz + dz, y);
+    if (!to || to === s || Math.abs(to.y - y) > 0.3) continue;
+    // Step off a ledge square on, never round its corner.
+    if (w > 10 && Math.abs(to.y - s.y) > 1) continue;
+    if (Math.abs(to.y - s.y) < 0.05 && !clearWalk(around(g, s.x, s.z), s.x, s.z, s.y, to.x, to.z)) continue;
+    s.links.push({ to, w: w + to.tight + (s.y - to.y > 0.9 ? DROP_COST : 0) });
+  }
+  return s.links;
 }
 
-export function snapWalk(colliders: Aabb[], p: THREE.Vector3, bounds: Bounds) {
-  const g = gridOf(colliders, bounds);
-  const c = toCell(g, p.x, p.z);
-  let best: THREE.Vector3 | null = null;
+function snapSpot(g: Grid, p: THREE.Vector3) {
+  const cx = Math.round((p.x - g.bounds.minX) / CELL);
+  const cz = Math.round((p.z - g.bounds.minZ) / CELL);
+  let best: Spot | null = null;
   let bestD = 1e9;
-  for (let dz = -3; dz <= 3; dz++) {
-    for (let dx = -3; dx <= 3; dx++) {
-      const y = openY(g, c.ix + dx, c.iz + dz);
-      if (!Number.isFinite(y)) continue;
-      const pos = atCell(g, c.ix + dx, c.iz + dz);
-      const d = Math.hypot(pos.x - p.x, pos.z - p.z);
+  for (let dz = -5; dz <= 5; dz++) {
+    for (let dx = -5; dx <= 5; dx++) {
+      const s = spotAt(g, cx + dx, cz + dz, p.y + 0.15);
+      if (!s) continue;
+      const d = Math.hypot(s.x - p.x, s.z - p.z) + Math.abs(s.y - p.y) * 2;
       if (d < bestD) {
         bestD = d;
-        best = new THREE.Vector3(pos.x, y, pos.z);
+        best = s;
       }
     }
   }
   return best;
 }
 
+export function snapWalk(colliders: Aabb[], p: THREE.Vector3, bounds: Bounds) {
+  const s = snapSpot(gridOf(colliders, bounds), p);
+  return s ? new THREE.Vector3(s.x, s.y, s.z) : null;
+}
+
+/** Shortest walk between two points, stairs and upper floors included. */
 export function walkPath(
   colliders: Aabb[],
   bounds: Bounds,
   from: THREE.Vector3,
   to: THREE.Vector3,
 ): THREE.Vector3[] | null {
-  const startV = snapWalk(colliders, from, bounds) ?? from;
-  const goalV = snapWalk(colliders, to, bounds) ?? to;
-  const dist = Math.hypot(goalV.x - startV.x, goalV.z - startV.z);
-  if (dist < 2.4 && clearWalk(colliders, startV.x, startV.z, startV.y, goalV.x, goalV.z)) {
-    return [startV.clone(), goalV.clone()];
-  }
-
   const g = gridOf(colliders, bounds);
-  const s = toCell(g, startV.x, startV.z);
-  const goal = toCell(g, goalV.x, goalV.z);
-  if (!Number.isFinite(openY(g, s.ix, s.iz)) || !Number.isFinite(openY(g, goal.ix, goal.iz))) return null;
+  const start = snapSpot(g, from);
+  const goal = snapSpot(g, to);
+  if (!start || !goal) return null;
+  const at = (s: Spot) => new THREE.Vector3(s.x, s.y, s.z);
+  if (start === goal) return [at(start), at(goal)];
 
-  const idx = (ix: number, iz: number) => iz * g.cols + ix;
-  const total = g.cols * g.rows;
-  const came = new Int32Array(total);
-  const cost = new Int32Array(total);
-  const closed = new Uint8Array(total);
-  came.fill(-1);
-  cost.fill(1_000_000_000);
-  const startI = idx(s.ix, s.iz);
-  cost[startI] = 0;
-  const open: number[] = [startI];
-  const heur = (ix: number, iz: number) => {
-    const dx = Math.abs(ix - goal.ix);
-    const dz = Math.abs(iz - goal.iz);
-    return (dx + dz) * 10 + Math.min(dx, dz) * 4;
+  const cost = new Map<Spot, number>([[start, 0]]);
+  const came = new Map<Spot, Spot>();
+  const closed = new Set<Spot>();
+  const heur = (s: Spot) => {
+    const dx = Math.abs(s.ix - goal.ix);
+    const dz = Math.abs(s.iz - goal.iz);
+    return (dx + dz) * 10 - Math.min(dx, dz) * 6;
+  };
+  // Binary heap of [score, spot].
+  const heap: [number, Spot][] = [[heur(start), start]];
+  const push = (n: [number, Spot]) => {
+    let i = heap.push(n) - 1;
+    while (i > 0) {
+      const up = (i - 1) >> 1;
+      if (heap[up]![0] <= n[0]) break;
+      heap[i] = heap[up]!;
+      i = up;
+    }
+    heap[i] = n;
+  };
+  const pop = () => {
+    const top = heap[0]!;
+    const n = heap.pop()!;
+    if (!heap.length) return top[1];
+    let i = 0;
+    for (;;) {
+      let k = i * 2 + 1;
+      if (k >= heap.length) break;
+      if (k + 1 < heap.length && heap[k + 1]![0] < heap[k]![0]) k += 1;
+      if (heap[k]![0] >= n[0]) break;
+      heap[i] = heap[k]!;
+      i = k;
+    }
+    heap[i] = n;
+    return top[1];
   };
 
-  let found = -1;
-  let steps = 0;
-  while (open.length && steps < 6000) {
-    steps += 1;
-    let bestI = 0;
-    let bestF = 1e15;
-    for (let i = 0; i < open.length; i++) {
-      const n = open[i]!;
-      const iz = Math.floor(n / g.cols);
-      const ix = n - iz * g.cols;
-      const f = cost[n]! + heur(ix, iz);
-      if (f < bestF) {
-        bestF = f;
-        bestI = i;
-      }
-    }
-    const cur = open[bestI]!;
-    open[bestI] = open[open.length - 1]!;
-    open.pop();
-    if (closed[cur]) continue;
-    closed[cur] = 1;
-    const iz = Math.floor(cur / g.cols);
-    const ix = cur - iz * g.cols;
-    if (ix === goal.ix && iz === goal.iz) {
-      found = cur;
+  let found = false;
+  while (heap.length) {
+    const cur = pop();
+    if (closed.has(cur)) continue;
+    closed.add(cur);
+    if (cur === goal) {
+      found = true;
       break;
     }
-    for (const [dx, dz, w] of DIRS) {
-      const nx = ix + dx;
-      const nz = iz + dz;
-      const ni = idx(nx, nz);
-      if (!Number.isFinite(openY(g, nx, nz)) || closed[ni]) continue;
-      if (dx !== 0 && dz !== 0 && (!Number.isFinite(openY(g, ix + dx, iz)) || !Number.isFinite(openY(g, ix, iz + dz)))) {
-        continue;
-      }
-      const ng = cost[cur]! + w;
-      if (ng >= cost[ni]!) continue;
-      cost[ni] = ng;
-      came[ni] = cur;
-      open.push(ni);
+    const base = cost.get(cur)!;
+    for (const { to: next, w } of linksOf(g, cur)) {
+      if (closed.has(next)) continue;
+      const c = base + w;
+      if (c >= (cost.get(next) ?? 1e15)) continue;
+      cost.set(next, c);
+      came.set(next, cur);
+      push([c + heur(next), next]);
     }
   }
-
-  if (found < 0) return null;
+  if (!found) return null;
   const raw: THREE.Vector3[] = [];
-  for (let i = found; i >= 0; i = came[i]!) {
-    const iz = Math.floor(i / g.cols);
-    const ix = i - iz * g.cols;
-    const p = atCell(g, ix, iz);
-    raw.push(new THREE.Vector3(p.x, openY(g, ix, iz), p.z));
-    if (i === startI) break;
-  }
-  raw.reverse();
-  const last = raw[raw.length - 1]!;
-  if (Math.hypot(last.x - goalV.x, last.z - goalV.z) > 0.55) raw.push(goalV.clone());
-  if (Math.hypot(raw[0]!.x - startV.x, raw[0]!.z - startV.z) > 0.55) raw.unshift(startV.clone());
-  return simplify(colliders, raw);
+  for (let s: Spot | undefined = goal; s; s = came.get(s)) raw.push(at(s));
+  return simplify(colliders, raw.reverse());
 }
 
 function simplify(colliders: Aabb[], pts: THREE.Vector3[]) {
@@ -213,7 +259,7 @@ function simplify(colliders: Aabb[], pts: THREE.Vector3[]) {
       const a = pts[i]!;
       const b = pts[j]!;
       if (Math.hypot(b.x - a.x, b.z - a.z) > 2.6) continue;
-      if (clearWalk(colliders, a.x, a.z, a.y, b.x, b.z)) {
+      if (Math.abs(a.y - b.y) < 0.9 && clearWalk(colliders, a.x, a.z, a.y, b.x, b.z)) {
         best = j;
         break;
       }
@@ -231,7 +277,7 @@ export function stitchPath(colliders: Aabb[], bounds: Bounds, pts: THREE.Vector3
     const a = out[out.length - 1]!;
     const b = pts[i]!;
     const hop = Math.hypot(b.x - a.x, b.z - a.z);
-    if (hop <= 2.6 && clearWalk(colliders, a.x, a.z, a.y, b.x, b.z)) {
+    if (hop <= 2.6 && Math.abs(a.y - b.y) < 0.9 && clearWalk(colliders, a.x, a.z, a.y, b.x, b.z)) {
       if (hop > 0.7) out.push(b.clone());
       continue;
     }
@@ -239,7 +285,7 @@ export function stitchPath(colliders: Aabb[], bounds: Bounds, pts: THREE.Vector3
     if (via && via.length >= 2) {
       for (const p of via.slice(1)) {
         const last = out[out.length - 1]!;
-        if (Math.hypot(p.x - last.x, p.z - last.z) > 0.7) out.push(p);
+        if (Math.hypot(p.x - last.x, p.z - last.z) > 0.45 || Math.abs(p.y - last.y) > 0.3) out.push(p);
       }
       continue;
     }

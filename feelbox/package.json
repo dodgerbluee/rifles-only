@@ -16,6 +16,7 @@
     "bot-tactics": "npx tsx scripts/bot-tactics.ts"
   },
   "dependencies": {
+    "@fontsource-variable/archivo": "^6.0.2",
     "three": "^0.170.0",
     "ws": "^8.21.3"
   },
