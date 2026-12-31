@@ -222,6 +222,8 @@ export type Snapshot = {
   nades?: { x: number; y: number; z: number; kind: "smoke" | "frag" | "stun" | "flash" }[];
   pops?: { kind: "smoke" | "frag" | "stun" | "flash"; x: number; y: number; z: number }[];
   headPops?: number[];
+  /** Shots since the last snapshot, for tracers and gunfire on other screens. */
+  shots?: ShotFx[];
   endText?: string;
   lastWinner?: Team | null;
   mapId?: string;
@@ -229,6 +231,8 @@ export type Snapshot = {
   mapCustom?: boolean;
   endT?: number;
 };
+
+export type ShotFx = { id: number; x: number; y: number; z: number; tx: number; ty: number; tz: number; flesh: boolean };
 
 export type NetHandle = {
   role: NetRole;

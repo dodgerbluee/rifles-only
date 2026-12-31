@@ -110,14 +110,18 @@ if (twoFore && twoFore instanceof THREE.Mesh && twoRear) {
   }
 }
 
-let ironFacets = 0;
+// The forged barrel is one merged mesh: it must be round, not the old 8-sided pipe.
+const barrel = new Set<number>();
 iron.root.traverse((c) => {
-  const mesh = c as THREE.Mesh;
-  if (!mesh.isMesh) return;
-  const geo = mesh.geometry as THREE.CylinderGeometry;
-  if (geo.type === "CylinderGeometry" && (geo.parameters.radialSegments ?? 0) <= 8) ironFacets += 1;
+  const p = (c as THREE.Mesh).name === "rifle-fittings" ? (c as THREE.Mesh).geometry.getAttribute("position") : null;
+  for (let i = 0; p && i < p.count; i++) {
+    // The muzzle, ahead of the front sight, centred on the bore.
+    const x = p.getX(i),
+      y = p.getY(i) - 0.022;
+    if (p.getZ(i) < -0.508 && Math.hypot(x, y) > 0.006) barrel.add(Math.round((Math.atan2(y, x) / Math.PI) * 60));
+  }
 });
-check("iron barrel is faceted 8-sided metal", ironFacets >= 1, `cyls=${ironFacets}`);
+check("iron barrel is a round forged tube", barrel.size >= 16, `angles=${barrel.size}`);
 
 let scopedPipes = 0;
 scoped.root.traverse((c) => {

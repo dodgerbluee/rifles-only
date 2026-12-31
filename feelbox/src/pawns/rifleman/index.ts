@@ -3,12 +3,28 @@ import * as T from "three";
 import type { Team } from "../../match";
 import type { PawnParts, PawnSkin } from "../../pawn";
 import { resolveLook, packLook, skinFromLook, type Appearance } from "../../look";
-import { material, portraitMaterial } from "./geometry";
+import type { Forge } from "../../forge";
 import { sculptHead } from "./head";
-import { boot, uniform, sleeves, leg } from "./kit";
+import { CARRY, boot, uniform, sleeves, leg } from "./kit";
+import { PALETTES, headMaterial, soldierMaterial } from "./palette";
 
 const hidden = new T.MeshBasicMaterial({ visible: false });
-const headFinish = portraitMaterial();
+
+// Outfits repeat across a match and every respawn, so parts are cached by the
+// choices that shape them. Disposing one only drops its GPU copy; it uploads
+// again if another soldier still wears it.
+const parts = new Map<string, T.BufferGeometry>();
+function part(key: string, build: () => Forge, material: T.Material) {
+  let g = parts.get(key);
+  if (!g) {
+    g = build().geometry();
+    parts.set(key, g);
+  }
+  const m = new T.Mesh(g, material);
+  m.castShadow = m.receiveShadow = true;
+  m.raycast = () => {};
+  return m;
+}
 
 export function buildRifleman(
   root: T.Group,
@@ -19,6 +35,7 @@ export function buildRifleman(
   root.traverse((o) => {
     if (o instanceof T.Mesh) o.geometry.dispose();
   });
+  (root.userData.riflemanCloth as T.Material | undefined)?.dispose();
   root.clear();
   const look = resolveLook(kit, botId);
   const hits: T.Mesh[] = [],
@@ -47,12 +64,15 @@ export function buildRifleman(
   const shoulders = new T.Group();
   shoulders.position.set(0, 0.19, -0.05);
   body.add(shoulders);
-  held.position.set(-0.174, 0.011, -0.057);
-  held.rotation.set(-0.24, -0.74, 0, "YXZ");
+  // Butt in the right shoulder, muzzle closing on the line of sight.
+  held.position.set(CARRY.x, CARRY.y - 0.19, CARRY.z + 0.05);
+  held.rotation.set(CARRY.pitch, CARRY.yaw, 0, "YXZ");
   held.userData.shouldered = true;
   shoulders.add(held);
   const render = typeof document !== "undefined";
-  const fabric = render ? material(0.9, 0, true) : null;
+  const fabric = render ? soldierMaterial() : null;
+  const c = PALETTES[team];
+  const kitKey = `${team}|${look.shirt}|${look.pants}|${look.shoes}`;
   function limb(d: number) {
     const hip = new T.Group(),
       knee = new T.Group();
@@ -65,11 +85,14 @@ export function buildRifleman(
     hits.push(target(hip, new T.CapsuleGeometry(0.091, 0.303, 3, 8), -0.204));
     hits.push(target(knee, new T.CapsuleGeometry(0.075, 0.314, 3, 8), -0.226));
     if (fabric) {
-      hip.add(leg(look, d, false).mesh(fabric));
-      knee.add(leg(look, d, true).mesh(fabric));
-      const foot = boot(look, d).mesh(fabric);
-      foot.geometry.translate(0, .36, 0);
-      foot.position.y = -.36;
+      hip.add(part(`thigh|${d}|${kitKey}`, () => leg(look, d, false, c), fabric));
+      knee.add(part(`shin|${d}|${kitKey}`, () => leg(look, d, true, c), fabric));
+      // Pivot at the ankle.
+      const foot = new T.Group();
+      foot.position.y = -0.36;
+      const sole = part(`boot|${d}|${kitKey}`, () => boot(look, d, c), fabric);
+      sole.position.y = 0.36;
+      foot.add(sole);
       knee.add(foot);
       knee.userData.foot = foot;
     }
@@ -79,20 +102,21 @@ export function buildRifleman(
     right = limb(-1);
   const walk = { lHip: left.hip, rHip: right.hip, lKnee: left.knee, rKnee: right.knee };
   if (fabric) {
-    const dye = team === "ember" ? 0xbd4227 : 0x2c6fad;
-    const accent = team === "ember" ? 0xffbb58 : 0xb3e0ef;
-    const coat = uniform(look, dye, accent).mesh(fabric);
-    coat.geometry.addEventListener("dispose", () => fabric.dispose());
+    const wrap = look.accessory === "scarf";
+    const coat = part(`coat|${wrap}|${kitKey}`, () => uniform(look, 0, 0, c), fabric);
     coat.userData.fieldUniform = true;
     cloth.push(coat);
     body.add(coat);
-    const arms = sleeves(look, dye, accent).mesh(fabric);
+    const arms = part(`arms|${kitKey}`, () => sleeves(look, 0, 0, c), fabric);
     arms.position.set(0, -0.19, 0.05);
     shoulders.add(arms);
-    head.add(sculptHead(look, dye, accent).mesh(headFinish));
+    const { face, beard, hair, hat, accessory } = look;
+    head.add(part(`head|${team}|${face}|${beard}|${hair}|${hat}|${accessory}`, () => sculptHead(look, 0, 0, c), headMaterial()));
     held.add(carriedKar());
   }
   Object.assign(root.userData, {
+    riflemanCloth: fabric,
+    shoulders,
     body,
     bodyRestY: body.position.y,
     head,

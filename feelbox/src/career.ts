@@ -150,7 +150,7 @@ function paintPage(view: CareerView | null) {
   const rec = loadAccount();
   const who = rec?.username || rec?.name || "Player";
   title.textContent = who;
-  lead.textContent = "Career across every Last Wire box on this lobby.";
+  lead.textContent = "Your record across every server in this lobby.";
 
   if (!view || (view.rounds <= 0 && view.matches <= 0)) {
     empty.hidden = false;
@@ -167,7 +167,7 @@ function paintPage(view: CareerView | null) {
     hero("Matches", `${view.matchWins}–${matchLosses}`, pct(view.matchWinPct)),
     hero("Rounds", `${view.roundWins}–${roundLosses}`, pct(view.roundWinPct)),
     hero("K / D", fmt(view.kd), `${view.kills} / ${view.deaths}`),
-    hero("ADR", fmt(view.adr, 1), `${Math.round(view.damage)} total damage`),
+    hero("Damage per round", fmt(view.adr, 1), `${Math.round(view.damage)} in total`),
   ].join("");
 
   combat.innerHTML = [
@@ -175,7 +175,7 @@ function paintPage(view: CareerView | null) {
     cell("Assists", String(view.assists)),
     cell("Deaths", String(view.deaths)),
     cell("Accuracy", view.shots > 0 ? pct(view.accuracy) : "—"),
-    cell("Headshot %", view.rifleKills > 0 ? pct(view.hsPct) : "—"),
+    cell("Headshot rate", view.rifleKills > 0 ? pct(view.hsPct) : "—"),
     cell("Rifle kills", String(view.rifleKills)),
     cell("Head kills", String(view.headKills)),
     cell("Shots", String(view.shots)),
@@ -186,9 +186,9 @@ function paintPage(view: CareerView | null) {
   ].join("");
 
   utility.innerHTML = [
-    cell("Nade damage", String(Math.round(view.nadeDamage))),
-    cell("Avg / frag", view.nadesFrag > 0 ? fmt(view.nadeAvg, 1) : "—"),
-    cell("Nade kills", String(view.nadeKills)),
+    cell("Grenade damage", String(Math.round(view.nadeDamage))),
+    cell("Damage per frag", view.nadesFrag > 0 ? fmt(view.nadeAvg, 1) : "—"),
+    cell("Grenade kills", String(view.nadeKills)),
     cell("Frags thrown", String(view.nadesFrag)),
     cell("Smokes", String(view.nadesSmoke)),
     cell("Stuns", String(view.nadesStun)),
@@ -202,12 +202,12 @@ function paintPage(view: CareerView | null) {
     rivals.innerHTML = `<p class="stats-muted">No head-to-head record yet.</p>`;
     return;
   }
-  rivals.innerHTML = `<div class="stats-rivals">${list
+  rivals.innerHTML = `<div class="stats-rivals"><div class="stats-rival head"><span>Player</span><span>Rounds</span><span>K/D</span></div>${list
     .map((v) => {
-      const name = v.username || "Rifle";
+      const name = (v.username || "Rifle").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
       const lost = Math.max(0, v.rounds - v.roundWins);
       const kd = v.deaths <= 0 ? (v.kills === 0 ? "0.00" : v.kills.toFixed(2)) : (v.kills / v.deaths).toFixed(2);
-      return `<div class="stats-rival"><span class="stats-rival-name">${name}</span><span class="stats-rival-wl">${v.roundWins}–${lost}</span><span class="stats-rival-kd">${kd} K/D</span></div>`;
+      return `<div class="stats-rival"><span class="stats-rival-name">${name}</span><span class="stats-rival-wl">${v.roundWins}–${lost}</span><span class="stats-rival-kd">${kd}</span></div>`;
     })
     .join("")}</div>`;
 }

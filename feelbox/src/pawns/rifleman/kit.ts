@@ -1,312 +1,549 @@
+import * as THREE from "three";
+import { Forge, KIND, finish, mix, rounded, smoothstep, type Finish, type V3 } from "../../forge";
+import { SOLDIER_WRIST, soldierHands } from "../../hands";
 import type { Appearance } from "../../look";
-import { Surface, type Point } from "./geometry";
-import { flesh } from "./head";
+import { PALETTES, black, brass, felt, fleece, iron, leather, leatherDark, rubber, type Palette } from "./palette";
 
-const hide = 0x583823,
-  edge = 0x916343,
-  iron = 0x303235,
-  brass = 0xc8a46a,
-  rubber = 0x262320;
-const web = 0x807252,
-  seam = 0xa99b72,
-  drab = 0x52533f;
+/**
+ * The rifle is modelled at 0.72 scale. `CARRY` puts a full-size one in the
+ * right shoulder pocket with the muzzle converging on the line of sight.
+ */
+export const RIFLE_SCALE = 1 / 0.72;
+export const CARRY = { x: 0.128, y: 0.314, z: -0.092, yaw: 0.115, pitch: 0.012 };
+const BUTT = 251;
 
-function pouch(s: Surface, x: number, y: number, z: number, w: number, h: number, front = true) {
-  const d = front ? -1 : 1;
-  s.box(drab, [x, y, z], [w, h, 54]);
-  s.box(web, [x, y + 3, z + 8 * d], [w - 5, h - 7, 53]);
-  s.box(0x928360, [x, y + h * 0.27, z + 32 * d], [w - 2, h * 0.42, 15]);
-  s.box(hide, [x, y + 4, z + 41 * d], [15, h * 0.62, 6]);
-  s.oval(brass, [x, y - 8, z + 45 * d], [4, 4, 2]);
-  s.box(seam, [x, y - h * 0.39, z + 35 * d], [w - 12, 2, 2]);
+/** Rifle frame (mm at 0.72) to the torso frame (mm). */
+export function carried(p: V3): V3 {
+  const v = new THREE.Vector3(p[0], p[1], p[2] - BUTT).multiplyScalar(RIFLE_SCALE);
+  v.applyEuler(new THREE.Euler(CARRY.pitch, CARRY.yaw, 0, "YXZ"));
+  return [v.x + CARRY.x * 1000, v.y + CARRY.y * 1000, v.z + CARRY.z * 1000];
 }
 
-function cut(look: Appearance) {
-  const coat = look.shirt === "parka",
+type Cut = { long: boolean; plate: boolean; vest: boolean; quilt: boolean; cloth: Finish; sleeve: Finish; wide: number };
+
+function cut(look: Appearance, c: Palette): Cut {
+  const long = look.shirt === "parka",
     plate = look.shirt === "plate",
-    vest = look.shirt === "vest";
-  const fabric = coat ? 0x5b6353 : vest ? 0x6c6a50 : plate ? 0x454c48 : 0x81785c;
-  const wide = coat ? 16 : 0;
-  return { coat, plate, vest, fabric, wide };
+    vest = look.shirt === "vest",
+    quilt = look.shirt === "tee";
+  return {
+    long,
+    plate,
+    vest,
+    quilt,
+    cloth: vest ? finish(0x5a4632, 0.7, 0, KIND.leather, 0.4) : quilt ? { ...c.coat, kind: KIND.canvas } : c.coat,
+    sleeve: vest ? c.knit : quilt ? { ...c.coat, kind: KIND.canvas } : c.coat,
+    wide: long ? 9 : quilt ? 5 : 0,
+  };
 }
 
-export function uniform(look: Appearance, dye: number, accent: number) {
-  const s = new Surface(),
-    skin = flesh(look);
-  const { coat, plate, vest, fabric, wide } = cut(look);
-  s.loft(
-    skin,
+const hash = (n: number) => {
+  const s = Math.sin(n * 127.1) * 43758.5453;
+  return s - Math.floor(s);
+};
+
+/** Three-cell leather ammunition pouch, front face toward -Z. */
+function ammoPouch(f: Forge, x: number, y: number, z: number, yaw: number) {
+  f.at([x, y, z], [0, yaw, 0], () => {
+    for (let i = -1; i <= 1; i++) {
+      f.box(leather, [i * 29, 0, 0], [27, 66, 32], 4);
+      f.box(leather, [i * 29, 19, -3], [28.5, 34, 33], 5);
+      f.box(leatherDark, [i * 29, -4, -20], [8, 40, 2.4], 0.8);
+      f.turn(brass, [i * 29, -12, -20.5], [0, 0, -1], [[0, 3.4], [1.6, 3], [2, 0]], 8, 0.3);
+    }
+  });
+}
+
+export function uniform(look: Appearance, dye: number, accent: number, c: Palette = PALETTES.ember) {
+  void dye;
+  void accent;
+  const f = new Forge(0.45);
+  const k = cut(look, c);
+  const { cloth, wide, quilt, long } = k;
+
+  // Torso. The waist is drawn in by the belt; cloth breaks above and below it.
+  const folds = (p: THREE.Vector3, a: number) => {
+    const y = p.y,
+      s = Math.sin(a),
+      co = Math.cos(a);
+    let push = wide,
+      shade = 1;
+    if (quilt) {
+      const q = Math.abs(Math.cos(a * 6));
+      push += 7 * Math.pow(q, 0.55) - 4;
+      shade *= 0.62 + 0.42 * Math.min(1, q * 2.2);
+    } else {
+      const near = Math.exp(-(((y + 150) / 62) ** 2));
+      const w1 = a * 7 + 0.9 * Math.sin(y * 0.016 + a * 2) + y * 0.004;
+      const v = Math.abs(Math.sin(w1));
+      push += (v - 0.6) * (4 + 11 * near);
+      shade *= 1 - 0.32 * near * (1 - smoothstep(v, 0, 0.5));
+      const w2 = y * 0.052 + 2.4 * Math.sin(a * 1.0 + 0.6) + 0.7 * Math.sin(a * 3);
+      const h = Math.abs(Math.sin(w2));
+      const amp = 5.5 * smoothstep(y, -120, 40) * (1 - smoothstep(y, 150, 215));
+      push += (h - 0.6) * amp;
+      shade *= 1 - 0.26 * (1 - smoothstep(h, 0, 0.45)) * Math.min(1, amp / 5);
+    }
+    if (y < -200) {
+      // Skirt drapes in soft pleats and opens at the front.
+      const v = Math.abs(Math.sin(a * 6 + 0.5));
+      push += (v - 0.5) * 16 * smoothstep(-y, 200, 330);
+      shade *= 1 - 0.34 * (1 - smoothstep(v, 0, 0.45)) * smoothstep(-y, 200, 300);
+      const gap = Math.exp(-((a / 0.16) ** 2)) + Math.exp(-(((Math.abs(a) - Math.PI * 2) / 0.16) ** 2));
+      shade *= 1 - 0.6 * gap;
+    }
+    p.x += s * push;
+    p.z -= co * push * 0.86;
+    return shade;
+  };
+  f.tubeY(
+    cloth,
     [
-      [209, 101, 94, 20],
-      [261, 81, 83, 6],
-      [302, 63, 67, -10],
-      [370, 58, 64, -33],
+      [-352, 214, 176],
+      [-344, 222, 182],
+      [-300, 214, 172],
+      [-250, 194, 150],
+      [-208, 166, 121],
+      [-186, 164, 118],
+      [-160, 168, 121],
+      [-90, 172, 126],
+      [-20, 178, 131],
+      [60, 188, 137, -2],
+      [130, 199, 138, -4],
+      [185, 206, 130, -2],
+      [222, 192, 112, 2],
+      [248, 150, 94, 4],
+      [272, 92, 78, 0],
+      [282, 78, 70, -4],
     ],
-    [0, 0, -8],
+    46,
+    54,
+    folds,
   );
-  s.loft(
-    fabric,
+  // Placket and horn buttons.
+  if (!k.plate) {
+    f.sweep({ ...cloth, wear: 0.3 }, [[16, 236, -98], [14, 190, -136], [12, 90, -147 - wide], [11, -20, -141 - wide], [11, -150, -128 - wide], [14, -250, -162 - wide], [16, -340, -192 - wide]], () => [5, 24], 6, 16, {
+      up: [0, 0, 1],
+      square: 3,
+    });
+    for (let i = 0; i < 5; i++) f.turn(black, [16, 150 - i * 62, -146 - wide - (i > 3 ? 0 : 3)], [0, 0, -1], [[0, 7], [3, 7], [4, 4.6], [3, 3], [3, 0]], 10, 0.6);
+  }
+  if (k.vest) {
+    // Sheepskin turned in: fleece shows at every edge.
+    f.sweep(fleece, [[22, 240, -100], [20, 160, -146], [16, 20, -150], [18, -150, -136], [24, -340, -194]], 13, 8, 16);
+    f.tubeY(fleece, [[-366, 212, 172], [-354, 232, 192], [-334, 224, 184]], 26, 4, folds, [false, false]);
+    for (const d of [-1, 1]) f.torus(fleece, [d * 197, 158, -4], [1, d * 0.42, 0], 74, 15, 20, 7);
+  }
+
+  // Shoulder pads under the straps, epaulettes in team cloth with a glow bar.
+  for (const d of [-1, 1]) {
+    f.at([d * 150, 238, 0], [0, 0, -d * 0.33], () => {
+      f.box(c.dye, [0, 2, 0], [104, 10, 52], 3);
+      f.box(c.glow, [d * 16, 7.6, 0], [12, 2.4, 47], 0.6);
+      f.turn(brass, [-d * 38, 7, 0], [0, 1, 0], [[0, 6], [3, 5], [3.6, 0]], 10, 0.6);
+    });
+  }
+
+  // Collar turned up around a wool scarf in the side's colour.
+  f.tubeY(
+    k.vest ? fleece : { ...c.coatDark },
     [
-      [-343, 209, 162, 0, 0.57],
-      [-331, 211, 163, 0, 0.87],
-      [-320, 205, 157, 0, 0.75],
-      [-284, 203, 156],
-      [-251, 176, 134],
-      [-207, 161, 119, 0, 0.51],
-      [-175, 166, 122],
-      [-161, 175, 130],
-      [-151, 168, 121, 0, 0.62],
-      [-112, 170, 123],
-      [-93, 166, 125],
-      [-48, 176, 130],
-      [31, 183, 138],
-      [98, 196, 144, -6],
-      [165, 206, 139, -4],
-      [207, 218, 122],
-      [228, 200, 108],
-      [251, 144, 89],
-      [270, 82, 76],
+      [238, 122, 104, -2],
+      [262, 112, 98, -6],
+      [300, 104, 96, -10],
+      [324, 108, 101, -12],
+      [328, 102, 95, -12],
+      [318, 94, 88, -12],
+      [280, 88, 82, -12],
     ],
-    [0, 0, 0],
+    28,
+    14,
+    (p, a) => {
+      const open = Math.exp(-((Math.min(Math.abs(a), Math.abs(a + 2 * Math.PI)) / 0.42) ** 2));
+      p.y -= open * 66 * smoothstep(p.y, 250, 320);
+      p.z -= open * 14;
+      return 0.86 + 0.14 * Math.cos(a * 3);
+    },
+    [false, false],
+  );
+  scarf(f, c, look.accessory === "scarf");
+  if (long) {
+    // Deep fur-lined hood thrown back over the pack straps.
+    f.tubeY(c.coat, [[150, 60, 30, 128], [190, 128, 66, 112], [238, 150, 78, 92], [282, 128, 66, 74], [306, 96, 48, 62]], 24, 14, (p, a) => 0.8 + 0.2 * Math.cos(a * 4 + p.y * 0.03));
+    f.sweep(fleece, [[-112, 268, 18], [-134, 292, 64], [-92, 312, 112], [0, 318, 132], [92, 312, 112], [134, 292, 64], [112, 268, 18]], (t) => 17 + 4 * Math.sin(t * 40), 9, 30);
+  }
+
+  if (k.plate) {
+    // Trench armour: a breastplate and three hanging lames on canvas straps.
+    const steel = finish(0x5d6166, 0.44, 0.9, KIND.parkerised, 0.4);
+    const shell = (y0: number, y1: number, w: number, z: number, bow: number) => {
+      const rows: THREE.Vector3[][] = [];
+      for (let r = 0; r <= 7; r++) {
+        const t = r / 7,
+          y = mix(y0, y1, t);
+        const edge = Math.sin(Math.PI * Math.min(1, Math.max(0, t)));
+        rows.push(
+          Array.from({ length: 13 }, (_, i) => {
+            const u = i / 6 - 1;
+            const x = u * w * (1 - 0.14 * smoothstep(t, 0.7, 1) * (y1 > 100 ? 1.6 : 0));
+            return new THREE.Vector3(x, y, z - bow * (1 - u * u) - 5 * edge * (1 - u ** 8));
+          }),
+        );
+      }
+      f.grid(steel, rows.reverse(), { loop: false });
+      f.sweep({ ...steel, wear: 0.9 }, [rows[0]![0]!, ...rows[0]!.slice(3, 10), rows[0]![12]!].map((p) => [p.x, p.y, p.z] as V3), 3, 6, 14);
+      f.sweep({ ...steel, wear: 0.9 }, [rows[7]![0]!, ...rows[7]!.slice(3, 10), rows[7]![12]!].map((p) => [p.x, p.y, p.z] as V3), 3, 6, 14);
+    };
+    shell(-12, 200, 142, -124, 46);
+    for (let i = 0; i < 3; i++) shell(-76 - i * 50, -14 - i * 50, 136 - i * 5, -128 + i * 2, 38 - i * 2);
+    for (const d of [-1, 1]) {
+      f.sweep(c.canvas, [[d * 96, 186, -146], [d * 112, 250, -78], [d * 112, 258, 10], [d * 100, 212, 100]], () => [4, 20], 6, 14, { up: [0, 1, 0.2], square: 4 });
+      for (const y of [168, 18]) f.turn(brass, [d * 104, y, -148], [0, 0, -1], [[0, 7], [3, 6], [5, 0]], 10, 0.6);
+    }
+    f.box(c.dye, [0, 128, -177], [92, 34, 5], 1);
+    f.box(c.glow, [0, 128, -180.6], [84, 9, 3], 0.6);
+  }
+
+  // Leather Y-straps, belt and pouches.
+  const front = k.plate ? -178 : -150 - wide;
+  for (const d of [-1, 1]) {
+    f.sweep(leather, [[d * 88, -188, front + 26], [d * 92, -90, front + 8], [d * 104, 60, front + 2], [d * 116, 170, front + 20], [d * 122, 244, -58], [d * 116, 254, 20], [d * 90, 196, 112], [d * 46, 60, 138]], () => [3.6, 15], 6, 34, {
+      up: [0, 0, -1],
+      square: 4,
+    });
+    f.box(brass, [d * 99, 18, front - 3], [36, 27, 5], 1.4);
+    f.box(leatherDark, [d * 99, 18, front - 5.6], [23, 15, 4], 1);
+  }
+  f.tubeY(
+    { ...leather, wear: 0.4 },
+    [[-214, 178, 133], [-212, 184, 139], [-170, 184, 139], [-168, 178, 133]],
     32,
-    (p, a, tint) => {
-      const fold = Math.sin(a * 9 + p.y * 0.021) + 0.6 * Math.cos(a * 14 - p.y * 0.038);
-      p.x += Math.sin(a) * (wide + fold * 4);
-      p.z -= Math.cos(a) * (wide * 0.35 + fold * 4);
-      tint.multiplyScalar(0.93 + fold * 0.09);
+    3,
+    (p, a) => {
+      p.x += Math.sin(a) * wide * 0.8;
+      p.z -= Math.cos(a) * wide * 0.8;
     },
+    [false, false],
   );
-  s.loft(
-    look.shirt === "tee" ? dye : fabric,
-    [
-      [238, 105, 100],
-      [254, 101, 96],
-      [coat ? 310 : 272, 88, 82],
-    ],
-    [0, 0, -8],
-  );
-  // Turned field collar with an inner knit gaiter.
-  s.loft(
-    drab,
-    [
-      [251, 103, 97],
-      [272, 95, 89],
-      [290, 98, 91],
-      [296, 91, 86],
-      [310, 93, 89],
-      [316, 88, 82],
-    ],
-    [0, 0, -14],
-    30,
-    (p, a, tint) => {
-      p.y += 6 * Math.cos(a * 2 - 1) - Math.cos(a) * 12;
-      tint.multiplyScalar(0.86 + 0.1 * Math.cos(p.y * 0.18));
-    },
-  );
-  for (const d of [-1, 1]) {
-    s.box(hide, [d * 122, 196, -115], [49, 56, 25], d * 0.09, -0.66);
-    s.box(brass, [d * 123, 187, -137], [46, 9, 5]);
-    s.box(web, [d * 70, 5, -148], [82, 91, 31]);
-    s.box(fabric, [d * 70, 38, -166], [86, 35, 14]);
-    s.oval(brass, [d * 70, 31, -174], [5, 5, 2]);
-  }
-  if (coat) s.oval(fabric, [0, 227, 101], [156, 75, 74]);
-  for (const d of [-1, 1]) {
-    s.box(fabric, [d * 70, 223, -101], [55, 99, 21], -d * 0.66, 0.4);
-    s.box(dye, [d * 149, 233, -6], [91, 15, 61], -d * 0.18);
-    s.oval(brass, [d * 119, 245, -6], [6, 4, 6]);
-  }
-  s.box(hide, [0, 37, -147], [13, 287, 10]);
-  for (let i = 0; i < 5; i++) s.oval(brass, [0, 150 - 50 * i, -154], [5, 5, 3]);
-  if (plate || vest) {
-    s.box(plate ? iron : drab, [0, 37, -139], [292, 271, 49]);
-    for (let i = 0; i < 5; i++) {
-      s.box(plate ? 0x525c59 : web, [0, 121 - i * 39, -167], [263, 22, 12]);
-      for (let j = -2; j <= 2; j++) s.box(iron, [j * 51, 121 - i * 39, -174], [4, 22, 3]);
-    }
-    s.box(dye, [0, 132, -182], [102, 38, 9]);
-    s.box(accent, [0, 132, -188], [72, 8, 3]);
-  }
-  // Y suspenders pass over the shoulders into a leather waist belt.
-  const z = plate || vest ? -186 : -153;
-  for (const d of [-1, 1]) {
-    const x = d * 115;
-    s.bar(web, [x, -176, z + 24], [x, 151, z], 15, 48);
-    s.bar(web, [x, 144, z], [d * 136, 249, -57], 16, 48);
-    s.bar(web, [d * 136, 249, -57], [d * 136, 241, 66], 16, 48);
-    s.bar(web, [d * 136, 241, 66], [d * 52, 53, 152], 16, 47);
-    s.line(seam, 1.8, [x + 16, -165, z + 16], [x + 16, 144, z - 9], [d * 152, 253, -55]);
-    s.box(brass, [x, 102, z - 10], [51, 35, 10]);
-    s.box(hide, [x, 102, z - 16], [36, 23, 5]);
-    s.box(web, [x, 82, z - 20], [29, 42, 5]);
-    for (let i = 0; i < 3; i++) s.oval(iron, [x, 45 - i * 22, z - 12], [3, 3, 2]);
-    for (let i = 0; i < 2; i++) pouch(s, d * (72 + 64 * i), -120, z - 12 + i * 16, 60, 125);
-  }
-  s.loft(hide, [
-    [-225, 184, 145],
-    [-215, 186, 146],
-    [-165, 185, 146],
-    [-161, 180, 144],
-  ]);
-  s.box(brass, [0, -191, -150], [74, 50, 10]);
-  s.box(0x73644a, [0, -191, -157], [60, 35, 6]);
-  s.oval(brass, [0, -191, -161], [12, 12, 3]);
-  // Rear field pack, rolled blanket and retaining straps.
-  s.box(drab, [0, 23, 152], [274, 300, 101]);
-  s.box(web, [0, 96, 207], [272, 112, 30]);
-  s.box(dye, [0, 99, 225], [109, 52, 8]);
-  for (const d of [-1, 1]) {
-    s.box(accent, [d * 17, 100, 231], [40, 9, 4], -d * 0.5);
-    s.box(hide, [d * 96, 20, 220], [23, 276, 15]);
-    s.box(brass, [d * 96, 20, 231], [28, 25, 6]);
-    pouch(s, d * 43, -54, 214, 76, 99, false);
-  }
-  s.bar(0x6d735c, [-168, 194, 158], [168, 194, 158], 55);
-  for (const d of [-1, 1]) {
-    s.bar(hide, [d * 98, 194, 158], [d * 124, 194, 158], 59);
-    s.bar(drab, [d * 168, 194, 158], [d * 170, 194, 158], 42);
-    s.bar(web, [d * 170, 194, 158], [d * 172, 194, 158], 32);
-  }
-  return s;
+  const by = -140 - wide * 0.8;
+  f.box(brass, [0, -191, by - 5], [54, 45, 7], 3);
+  f.box({ ...brass, wear: 0.9 }, [0, -191, by - 8.6], [44, 35, 3], 1.4);
+  f.turn({ ...brass, wear: 0.9 }, [0, -191, by - 10], [0, 0, -1], [[0, 11], [2.4, 9], [3, 0]], 14, 0.6);
+  for (const d of [-1, 1]) ammoPouch(f, d * 93, -178, -136 - wide * 0.7, -d * 0.42);
+  // Water bottle, bread bag and spade on the back of the belt.
+  f.turn({ ...felt, color: 0x4f4a3e }, [128, -286, 92], [0, 1, 0], [[0, 0], [0, 30], [8, 46], [74, 48], [88, 34], [92, 14]], 16, 4);
+  f.turn(leatherDark, [128, -194, 92], [0, 1, 0], [[0, 13], [18, 12], [19, 0]], 12, 1.4);
+  f.box(leather, [128, -240, 92], [100, 9, 100], 2);
+  f.box(c.canvas, [-104, -258, 118], [138, 124, 50], 9);
+  f.box({ ...c.canvas, wear: 0.4 }, [-104, -232, 124], [142, 78, 54], 8);
+  for (const x of [-142, -66]) f.box(leather, [x, -250, 153], [12, 56, 3], 1);
+
+  pack(f, c);
+  return f;
 }
 
-export function sleeves(look: Appearance, dye: number, accent: number) {
-  const s = new Surface(),
-    skin = flesh(look);
-  const { coat, plate, vest, fabric, wide } = cut(look);
-  for (const d of [-1, 1]) {
-    const right = d < 0;
-    const shoulder: Point = [d * 207, 173, -7];
-    const elbow: Point = right ? [-252, -52, -140] : [269, -51, -176];
-    const hand: Point = right ? [-64, 132, -232] : [192, 53, -485];
-    const bare = look.shirt === "tee" || vest;
-    s.oval(fabric, shoulder, [86 + wide * 0.4, 79, 87]);
-    s.sleeve(fabric, shoulder, elbow, 78 + wide * 0.4, 56);
-    s.sleeve(fabric, [d * 237, 27, -98], [d * 250, -17, -125], 70, 67, 0);
-    s.oval(bare ? skin : fabric, elbow, [62, 62, 63]);
-    s.sleeve(bare ? skin : fabric, elbow, hand, 54, 36, bare ? 0 : 1);
-    const band: Point = [d * 228, 90, -67];
-    s.sleeve(dye, [d * 217, 135, -33], band, 87, 80, 0);
-    s.sleeve(accent, [d * 225, 103, -57], band, 83, 82, 0);
-    s.box(dye, [d * 306, 118, -52], [7, 57, 56], d * 0.2, 0.55);
-    s.box(accent, [d * 311, 120, -52], [4, 8, 37], d * 0.2, 0.55);
-    const wrist: Point = [
-      hand[0] + (elbow[0] - hand[0]) * 0.17,
-      hand[1] + (elbow[1] - hand[1]) * 0.17,
-      hand[2] + (elbow[2] - hand[2]) * 0.17,
-    ];
-    s.sleeve(hide, wrist, hand, 44, 40, 0);
-    const [x, y, hz] = hand;
-    s.oval(0x493426, hand, [43, 46, 50], 0.4);
-    for (let i = 0; i < 4; i++) {
-      s.oval(edge, [x + 13 * i - 45, y + 17, hz - 12 * i - 4], [11, 31, 13], -0.24);
-      s.oval(hide, [x + 13 * i - 42, y + 39, hz - 12 * i - 1], [12, 14, 14]);
+/** Heavy wool scarf. The accessory is a bigger wrap with loose tails. */
+function scarf(f: Forge, c: Palette, big: boolean) {
+  const grow = big ? 13 : 3;
+  for (let i = 0; i < 2; i++) {
+    const y = 298 + i * 26;
+    const path: V3[] = [];
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2 + i;
+      path.push([Math.sin(a) * (80 + grow), y + 9 * Math.cos(a + i) - 16 * Math.max(0, Math.cos(a)), -20 - Math.cos(a) * (78 + grow)]);
     }
-    s.oval(hide, [x + 22, y + 35, hz + 24], [16, 31, 15], 0.58);
+    f.sweep(c.dye, path, (t) => [15 + 3 * Math.sin(t * 38 + i), 21 + 3 * Math.sin(t * 27)], 10, 40, {
+      loop: true,
+      up: [0, 1, 0],
+      shade: (p) => 0.72 + 0.28 * Math.abs(Math.sin(p.x * 0.08 + p.y * 0.12)),
+    });
   }
-  return s;
+  // Knot and one short tail tucked over the coat front.
+  f.ball(c.dye, [-34, 262, -122], [25, 21, 17], 12);
+  f.sweep(c.dye, [[-34, 262, -128], [-52, 210, -158], [-56, big ? 130 : 160, -164], [-60, big ? 40 : 128, -160]], (t) => [6 + 2 * Math.sin(t * 9), mix(19, 30, t)], 8, 14, { up: [0, 0, 1] });
+  if (big) f.sweep(c.dye, [[30, 280, 92], [60, 220, 150], [74, 120, 172], [80, 30, 178]], (t) => [7, mix(20, 32, t)], 8, 14, { up: [0, 0, 1] });
 }
 
-export function leg(look: Appearance, d: number, lower: boolean) {
-  const s = new Surface();
-  const slim = look.pants === "slim",
-    shorts = look.pants === "shorts",
-    armor = look.pants === "armor";
-  const cloth = armor ? 0x424947 : slim ? 0x4d5347 : 0x636249;
-  if (!lower) {
-    s.oval(cloth, [0, -54, 0], [slim ? 87 : 99, 94, slim ? 84 : 96]);
-    s.sleeve(cloth, [0, -54, 0], [0, -392, 0], slim ? 86 : 95, slim ? 65 : 77);
-    if (look.pants === "cargo" || armor) {
-      s.box(drab, [d * 87, -206, 3], [46, 141, 138]);
-      s.box(web, [d * 106, -168, 2], [25, 48, 148]);
-      s.box(hide, [d * 121, -186, 0], [6, 40, 18]);
-    }
-    s.sleeve(shorts ? flesh(look) : cloth, [0, -385, 0], [0, -435, 0], 72, 69, 0);
-    return s;
+function pack(f: Forge, c: Palette) {
+  const top = { ...c.canvas, wear: 0.4 };
+  // Rucksack with a flap, side pocket, straps and a rolled blanket.
+  f.tubeY(c.canvas, [[-138, 90, 34, 174], [-132, 122, 50, 176], [-60, 132, 58, 180], [60, 126, 54, 178], [128, 116, 48, 172], [150, 100, 38, 168]], 26, 14, (p, a) => {
+    const s = Math.sin(a),
+      k = Math.cos(a);
+    // Square the oval off into a sack.
+    p.x = 178 * Math.sign(s) * Math.min(0.72, Math.abs(s) ** 0.6 * 0.76) * (1 - 0.1 * smoothstep(p.y, 40, 150));
+    p.z += -k * 4 + 3 * Math.sin(p.y * 0.09 + a * 4);
+    return 0.84 + 0.16 * Math.sin(p.y * 0.09 + a * 4);
+  });
+  f.at([0, 88, 186], [-0.1, 0, 0], () => f.box(top, [0, 0, 4], [246, 128, 98], 13));
+  // The team panel: the largest splash of colour, seen from behind.
+  f.box(c.dye, [0, 84, 239], [168, 62, 6], 2);
+  f.box(c.glow, [0, 84, 243.4], [150, 15, 3.4], 1);
+  for (const x of [-76, 76]) {
+    f.box(leather, [x, 12, 239], [17, 158, 5], 1.4);
+    f.box(brass, [x, 0, 243], [25, 20, 5], 1.4);
   }
-  const calf = shorts ? flesh(look) : cloth;
-  s.oval(calf, [0, 0, 0], [71, 74, 76]);
-  s.sleeve(calf, [0, -30, 0], [0, -372, 0], slim ? 63 : 72, 50, shorts ? 0 : 1);
-  if (!shorts)
-    s.loft(
-      cloth,
-      [
-        [-240, 65, 63],
-        [-223, 72, 73],
-        [-214, 68, 70, 0, 0.7],
-        [-196, 75, 75],
-        [-169, 69, 74],
-      ],
-      [0, 0, 0],
-      16,
-      (p, a) => {
-        p.y += 8 * Math.cos(a * 2 + p.y * 0.08);
+  f.box(top, [0, -74, 236], [150, 76, 34], 8);
+  f.box(leather, [0, -76, 255], [14, 50, 3], 1);
+  // Blanket roll.
+  const roll = finish(c === PALETTES.stone ? 0x8a94a0 : 0x77654c, 0.97, 0, KIND.wool);
+  f.sweep(roll, [[-150, 118, 150], [-152, 178, 162], [-96, 204, 166], [0, 208, 168], [96, 204, 166], [152, 178, 162], [150, 118, 150]], (t) => 37 + 2.4 * Math.sin(t * 60), 12, 44, {
+    shade: (p) => 0.86 + 0.14 * Math.sin(p.x * 0.2),
+  });
+  for (const x of [-84, 84]) f.torus(leather, [x, 203, 167], [1, 0, 0], 39, 4, 18, 6);
+}
+
+type Limb = { a: V3; b: V3; r0: number; r1: number; m: Finish; fold: number; seed: number; quilt?: boolean; end?: number };
+
+/** Sleeve or trouser section with compression folds that never repeat exactly. */
+function limb(f: Forge, { a, b, r0, r1, m, fold, seed, quilt, end = 1 }: Limb, segs = 20, rows = 24) {
+  const dir = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const L = dir.length();
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  f.at(a, q, () => {
+    f.tubeY(
+      m,
+      [[-r0 * 0.5, r0 * 0.56, r0 * 0.56], [-r0 * 0.2, r0 * 0.84, r0 * 0.84], [L * 0.14, r0, r0], [L * 0.5, mix(r0, r1, 0.45), mix(r0, r1, 0.45)], [L * 0.86, r1 * 1.04, r1 * 1.04], [L, r1 * end, r1 * end]],
+      segs,
+      rows,
+      (p, an) => {
+        const t = p.y / L;
+        let push: number, shade: number;
+        if (quilt) {
+          const v = Math.abs(Math.cos(p.y * 0.062));
+          push = 5 * Math.pow(v, 0.55) - 3;
+          shade = 0.62 + 0.42 * Math.min(1, v * 2.2);
+        } else {
+          const crush = 0.35 + 0.65 * smoothstep(Math.abs(t - 0.42), 0.12, 0.5);
+          const w = p.y * 0.05 + 1.7 * Math.sin(an + seed) + 0.8 * Math.sin(an * 2 + seed * 3 + p.y * 0.012);
+          const v = Math.abs(Math.sin(w));
+          const part = 0.45 + 0.55 * Math.sin(an * 1 + p.y * 0.017 + seed * 5);
+          push = (v - 0.6) * fold * crush * (0.4 + part);
+          shade = 1 - 0.42 * (1 - smoothstep(v, 0, 0.42)) * crush * smoothstep(part, -0.1, 0.5);
+        }
+        const l = Math.hypot(p.x, p.z) || 1;
+        p.x += (p.x / l) * push;
+        p.z += (p.z / l) * push;
+        return shade;
       },
     );
-  if (!shorts && !slim) {
-    for (const h of [-61, -138])
-      s.loft(hide, [
-        [h - 12, 79, 80],
-        [h + 10, 79, 80],
-      ]);
-    s.box(armor ? iron : drab, [0, -46, -66], [113, 170, 41], 0, -0.06);
-    s.box(armor ? 0x71746c : 0x796f56, [0, -41, -88], [93, 112, 25]);
-    for (let i = 0; i < 3; i++) s.box(drab, [0, -10 - i * 23, -102], [61, 6, 4]);
-  }
-  if (look.pants === "wrap")
-    for (let i = 0; i < 7; i++)
-      s.loft(web, [
-        [-278 + i * 19, 69, 69],
-        [-254 + i * 19, 66, 67],
-      ]);
-  const shoe = look.shoes,
-    bare = shoe === "bare",
-    low = shoe === "sneaker" || bare;
-  const leather = bare ? flesh(look) : shoe === "wrap" ? web : shoe === "steel" ? iron : 0x493326;
-  if (!low) {
-    s.loft(leather, [
-      [-377, 60, 73],
-      [-325, 59, 67],
-      [-283, 66, 70],
-      [-237, 72, 78],
-      [-226, 71, 77],
-    ]);
-    for (let i = 0; i < 5; i++)
-      for (const side of [-1, 1]) {
-        s.bar(edge, [side * 30, -342 + 19 * i, -68], [-side * 30, -324 + 19 * i, -73], 3);
-      }
-  }
-  return s;
+  });
+  return { L, q };
 }
 
-export function boot(look: Appearance, d: number) {
-  const s = new Surface();
-  const shoe = look.shoes, bare = shoe === "bare";
-  const leather = bare ? flesh(look) : shoe === "wrap" ? web : shoe === "steel" ? iron : 0x493326;
-  s.oval(leather, [0, -360, 0], [55, 58, 56]);
-  const foot: Point = [0, 0, -47];
-  if (!bare)
-    s.loft(
-      rubber,
-      [
-        [-465, 63, 131],
-        [-438, 70, 140],
-        [-429, 68, 137],
-      ],
-      foot,
-    );
-  s.loft(
-    leather,
-    [
-      [bare ? -465 : -433, 65, 135],
-      [-409, 66, 135],
-      [-387, 61, 117, 14],
-      [-356, 56, 77, 41],
-      [-338, 52, 60, 47],
-    ],
-    foot,
-  );
-  if (shoe === "steel") s.oval(0x626568, [0, -411, -130], [60, 31, 57]);
-  if (shoe === "sneaker") s.box(0xd2c7a6, [d * 61, -407, -48], [7, 16, 94], 0, 0.26);
-  return s;
+/** Elbow for a two-bone arm, bent toward `pole`. */
+function bend(s: V3, w: V3, la: number, lb: number, pole: V3): V3 {
+  const S = new THREE.Vector3(...s),
+    W = new THREE.Vector3(...w);
+  const d = W.clone().sub(S);
+  const D = Math.min(d.length(), la + lb - 1);
+  d.normalize();
+  const k = (la * la - lb * lb + D * D) / (2 * D);
+  const h = Math.sqrt(Math.max(0, la * la - k * k));
+  const p = new THREE.Vector3(...pole);
+  p.addScaledVector(d, -p.dot(d)).normalize();
+  const e = S.addScaledVector(d, k).addScaledVector(p, h);
+  return [e.x, e.y, e.z];
 }
+
+export function sleeves(look: Appearance, dye: number, accent: number, c: Palette = PALETTES.ember) {
+  void dye;
+  void accent;
+  const f = new Forge(0.45);
+  const { sleeve, wide, quilt, vest } = cut(look, c);
+  const cuff = vest ? c.knit : c.coatDark;
+  for (const d of [1, -1]) {
+    // Soldiers face -Z, so the firing hand is on +X.
+    const right = d > 0;
+    const shoulder: V3 = [d * 196, 184, 2];
+    const wrist = carried(right ? SOLDIER_WRIST.right : [SOLDIER_WRIST.left[0], SOLDIER_WRIST.left[1], SOLDIER_WRIST.left[2] + 62]);
+    const elbow = bend(shoulder, wrist, right ? 262 : 312, right ? 238 : 296, right ? [0.8, -0.62, 0.1] : [-0.66, -0.75, 0]);
+    const w = wide * 0.5;
+    limb(f, { a: shoulder, b: elbow, r0: 74 + w, r1: 58 + w, m: sleeve, fold: vest ? 4 : 9, seed: right ? 1.3 : 4.1, quilt });
+    f.ball(sleeve, elbow, 57 + w, 10);
+    // Round the coat's shoulder into the sleeve head.
+    f.ball(sleeve, [d * 160, 192, 6], [88, 62 + w, 88 + w], 14, [0, 0, -d * 0.2]);
+    limb(f, { a: elbow, b: wrist, r0: 57 + w, r1: 42 + w * 0.6, m: sleeve, fold: vest ? 3 : 8, seed: right ? 2.7 : 0.4, quilt });
+    const along = new THREE.Vector3(wrist[0] - elbow[0], wrist[1] - elbow[1], wrist[2] - elbow[2]).normalize();
+    // Turned-back cuff.
+    f.turn(cuff, [wrist[0] - along.x * 58, wrist[1] - along.y * 58, wrist[2] - along.z * 58], [along.x, along.y, along.z], [[0, 40], [1, 52 + w * 0.6], [40, 51 + w * 0.6], [44, 46], [44, 26]], 20, 3);
+    // Armband: a hand's breadth of team cloth with a bright line through it.
+    const at = (t: number): V3 => [mix(shoulder[0], elbow[0], t), mix(shoulder[1], elbow[1], t), mix(shoulder[2], elbow[2], t)];
+    const dir: V3 = [elbow[0] - shoulder[0], elbow[1] - shoulder[1], elbow[2] - shoulder[2]];
+    const R = 77 + w + (quilt ? 2 : 0);
+    f.turn(c.dye, at(0.3), dir, [[-2, R - 8], [0, R], [74, R - 4.4], [76, R - 13]], 24, 1.6);
+    f.turn(c.glow, at(0.3), dir, [[28, R - 4], [28.4, R + 2.2], [44, R + 1.2], [44.4, R - 6]], 24, 0.4);
+  }
+  // Gloves, closed around the rifle. The support hand rides back by the sight.
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(CARRY.pitch, CARRY.yaw, 0, "YXZ"));
+  const s: V3 = [RIFLE_SCALE, RIFLE_SCALE, RIFLE_SCALE];
+  f.at([CARRY.x * 1000, CARRY.y * 1000, CARRY.z * 1000], q, () => f.at([0, 0, -BUTT], [0, 0, 0], () => soldierHands(f, 62, 7)), s);
+  return f;
+}
+
+export function leg(look: Appearance, d: number, lower: boolean, c: Palette = PALETTES.ember) {
+  const f = new Forge(0.45);
+  const slim = look.pants === "slim",
+    armor = look.pants === "armor",
+    socks = look.pants === "shorts",
+    wrap = look.pants === "wrap";
+  const cloth = armor ? { ...c.trouser, kind: KIND.canvas } : slim ? c.coatDark : c.trouser;
+  const { long, cloth: coat } = cut(look, c);
+  if (!lower) {
+    limb(f, { a: [0, 24, 0], b: [0, -438, 0], r0: slim ? 90 : 99, r1: slim ? 67 : 79, m: cloth, fold: slim ? 5 : 11, seed: d * 1.9 + 3 }, 22, 26);
+    if (look.pants === "cargo" || armor) {
+      f.at([d * 88, -214, 4], [0, 0, d * 0.05], () => {
+        f.box(cloth, [0, 0, 0], [34, 128, 118], 9);
+        f.box({ ...cloth, wear: 0.4 }, [d * 4, 44, 0], [36, 46, 124], 7);
+        f.turn(black, [d * 23, 32, 0], [d, 0, 0], [[0, 7], [2.4, 6], [2.6, 0]], 10, 0.6);
+      });
+    }
+    if (long) {
+      // Coat skirt rides with the thigh, so it opens over a raised knee.
+      f.tubeY(
+        coat,
+        [[-268, 130, 140, 2], [-258, 137, 146, 2], [-160, 128, 136, 2], [-60, 116, 124, 2], [0, 90, 98, 2]],
+        24,
+        14,
+        (p, a) => {
+          const v = Math.abs(Math.sin(a * 4 + d));
+          const fall = smoothstep(-p.y, 40, 260);
+          p.x += Math.sin(a) * (v - 0.5) * 15 * fall + d * 8 * fall;
+          p.z -= Math.cos(a) * (v - 0.5) * 15 * fall;
+          // Pull in on the inner thigh.
+          if (p.x * d < 0) p.x *= 0.9;
+          return 0.66 + 0.4 * smoothstep(v, 0, 0.55);
+        },
+      );
+    }
+    return f;
+  }
+  f.ball(cloth, [0, 0, 0], [74, 76, 78], 12);
+  if (socks) {
+    f.tubeY(cloth, [[-92, 60, 62], [-86, 74, 76], [-40, 77, 80], [0, 72, 74]], 20, 8, (p, a) => {
+      p.x *= 1 + 0.03 * Math.sin(a * 7);
+      return 0.9;
+    });
+    f.tubeY(c.knit, [[-380, 50, 54], [-250, 58, 62, 6], [-150, 63, 68, 8], [-86, 60, 62], [-76, 66, 68], [-64, 66, 68], [-60, 58, 60]], 20, 16);
+  } else if (wrap) {
+    // Puttees wound from the boot to the knee.
+    const m = finish(0x6f6550, 0.96, 0, KIND.wool);
+    f.tubeY(m, [[-390, 52, 58], [-280, 60, 66, 5], [-180, 66, 72, 8], [-70, 65, 68], [-52, 60, 62]], 24, 60, (p, a) => {
+      const t = ((p.y + a * 5.2521) / 33) % 1;
+      const u = t < 0 ? t + 1 : t;
+      const l = 1 + 0.075 * u;
+      p.x *= l;
+      p.z *= l;
+      return 0.52 + 0.52 * smoothstep(u, 0, 0.35);
+    });
+    limb(f, { a: [0, 6, 0], b: [0, -76, 0], r0: 76, r1: 70, m: cloth, fold: 8, seed: d }, 20, 10);
+  } else {
+    limb(f, { a: [0, 0, 0], b: [0, -300, 4], r0: slim ? 69 : 81, r1: slim ? 58 : 72, m: cloth, fold: slim ? 5 : 12, seed: d * 2.3, end: 0.84 }, 22, 24);
+  }
+  if (armor) {
+    const steel = finish(0x5d6166, 0.44, 0.9, KIND.parkerised, 0.4);
+    // Greave and knee cop.
+    for (const [y0, y1, w, bow] of [[-290, -74, 66, 30], [-68, 44, 62, 34]] as const) {
+      const rows: THREE.Vector3[][] = [];
+      for (let r = 0; r <= 8; r++) {
+        const t = r / 8;
+        rows.push(
+          Array.from({ length: 13 }, (_, i) => {
+            const a = ((i / 12) * 2 - 1) * 1.25;
+            const k = w * (1 - 0.16 * (y0 < -200 ? 1 - t : Math.abs(t * 2 - 1) ** 3)) + 16;
+            return new THREE.Vector3(Math.sin(a) * k, mix(y0, y1, t), -Math.cos(a) * (k + bow * 0.2 * Math.sin(Math.PI * t)) + 4);
+          }),
+        );
+      }
+      f.grid(steel, rows.reverse(), { loop: false });
+      f.sweep({ ...steel, wear: 0.9 }, rows[0]!.map((p) => [p.x, p.y, p.z] as V3), 3, 6, 14);
+      f.sweep({ ...steel, wear: 0.9 }, rows[8]!.map((p) => [p.x, p.y, p.z] as V3), 3, 6, 14);
+    }
+    for (const y of [-120, -240]) f.torus(leather, [0, y, 2], [0, 1, 0], 72, 5, 18, 6);
+  }
+  if (!socks && !wrap && !armor && !slim) {
+    // Quilted knee patch.
+    f.at([0, -6, -70], [0.06, 0, 0], () => {
+      f.box({ ...cloth, wear: 0.5, kind: KIND.canvas }, [0, 0, 0], [92, 112, 24], 10);
+    });
+  }
+  shaft(f, look, c);
+  return f;
+}
+
+const bootLeather = (look: Appearance) =>
+  look.shoes === "bare" ? felt : look.shoes === "wrap" ? finish(0x7a6f58, 0.96, 0, KIND.wool) : look.shoes === "steel" ? leatherDark : leather;
+
+/** Boot leg, on the shin so the ankle can flex under it. */
+function shaft(f: Forge, look: Appearance, c: Palette) {
+  const m = bootLeather(look);
+  if (look.shoes === "sneaker") {
+    // Short boot under a buttoned canvas gaiter.
+    f.tubeY(c.canvas, [[-404, 62, 74, -6], [-398, 66, 80, -8], [-330, 62, 68], [-250, 66, 71], [-216, 74, 79], [-212, 70, 75]], 22, 12, (p, a) => 0.88 + 0.12 * Math.sin(a * 5 + p.y * 0.04));
+    for (let i = 0; i < 5; i++) f.ball(brass, [68, -240 - i * 32, -2], 4.6, 8);
+    return;
+  }
+  const top = look.shoes === "bare" ? -150 : look.shoes === "boot" ? -186 : -216;
+  f.tubeY(m, [[-398, 58, 68, 2], [-360, 60, 68, 3], [-300, 64, 70, 5], [top - 22, 74, 79, 5], [top - 4, 78, 82, 5], [top, 74, 78, 5], [top - 12, 66, 70, 5]], 22, 20, (p, a) => {
+    const v = Math.abs(Math.sin(p.y * 0.075 + 1.4 * Math.sin(a)));
+    const ankle = Math.exp(-(((p.y + 372) / 34) ** 2));
+    const l = 1 + (v - 0.6) * 0.1 * ankle;
+    p.x *= l;
+    p.z *= l;
+    return 1 - 0.3 * ankle * (1 - v);
+  });
+  if (look.shoes === "bare") f.torus(leather, [0, top - 6, 5], [0, 1, 0], 78, 5, 20, 6);
+  if (look.shoes === "boot" || look.shoes === "steel")
+    for (const y of [top - 34, top - 118]) {
+      f.torus(leatherDark, [0, y, 5], [0, 1, 0], y > top - 60 ? 78 : 69, 5, 20, 6);
+      f.box(brass, [64, y, -34], [8, 17, 22], 2, [0, 0.8, 0]);
+    }
+}
+
+export function boot(look: Appearance, d: number, c: Palette = PALETTES.ember) {
+  void c;
+  const f = new Forge(0.45);
+  const m = bootLeather(look);
+  const soft = look.shoes === "bare";
+  // Upper: heel, instep and a rounded toe, on a welted sole.
+  const rows: THREE.Vector3[][] = [];
+  for (let i = 0; i <= 14; i++) {
+    const t = i / 14;
+    const z = mix(74, -186, t);
+    const w = (soft ? 58 : 53) * (0.86 + 0.24 * Math.sin(Math.PI * Math.min(1, t * 1.15)) + 0.1 * smoothstep(t, 0.5, 0.8)) * Math.sqrt(Math.max(0.02, 1 - (t > 0.86 ? ((t - 0.86) / 0.14) ** 2 : t < 0.1 ? ((0.1 - t) / 0.1) ** 2 : 0)));
+    const h = mix(126, 58, smoothstep(t, 0.26, 0.74)) * (1 - 0.86 * (t > 0.84 ? ((t - 0.84) / 0.16) ** 2 : 0)) * (t < 0.06 ? 0.74 + t * 4.3 : 1);
+    const crease = t > 0.5 && t < 0.68 ? 3.4 * Math.sin((t - 0.5) * 105) : 0;
+    rows.push(
+      Array.from({ length: 14 }, (_, k) => {
+        const a = (Math.PI * 2 * k) / 14;
+        const s = Math.sin(a),
+          co = Math.cos(a);
+        const e = Math.pow(Math.abs(s) ** 2.5 + Math.abs(co) ** 2.5, -1 / 2.5);
+        const lean = (t > 0.6 ? -d * 5 * (t - 0.6) : 0) * 2;
+        return new THREE.Vector3(s * e * w + lean, co > 0 ? -436 + co * e * (h + crease * Math.max(0, co)) : -436 + co * e * 10, z);
+      }),
+    );
+  }
+  f.grid(m, rows, { capA: true, capB: true, shade: (p) => 0.7 + 0.3 * smoothstep(p.y, -440, -400) });
+  const sole = rounded(
+    [[-50, 78], [50, 78], [58, 20], [54, -40], [66, -110], [54, -182], [-54, -182], [-66, -110], [-54, -40], [-58, 20]],
+    [26, 26, 30, 30, 40, 46, 46, 40, 30, 30],
+    4,
+  );
+  f.prismY(rubber, sole.map(([x, z]) => [x * (soft ? 1.02 : 0.94), z]), -447, soft ? 16 : 14, 2.4);
+  if (!soft) f.box(rubber, [0, -456, 46], [96, 20, 62], 3);
+  if (look.shoes === "steel") {
+    const cap: THREE.Vector3[][] = [];
+    for (let i = 0; i <= 4; i++) {
+      const src = rows[10 + i]!;
+      cap.push(src.map((p) => new THREE.Vector3(p.x * 1.07, p.y > -436 ? p.y + 3.4 : p.y, p.z - 3)));
+    }
+    f.grid({ ...iron, color: 0x6e7276, wear: 0.5 }, cap, { capB: true });
+  }
+  if (!soft && look.shoes !== "wrap")
+    for (let i = 0; i < 5; i++)
+      for (const s of [-1, 1]) f.rod(leatherDark, [s * 19, -352 - i * 11, -48 - i * 15], [-s * 19, -360 - i * 11, -59 - i * 15], 2.6, 6);
+  return f;
+}
+
+export { hash };

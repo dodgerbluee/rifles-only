@@ -52,6 +52,8 @@ export type Bot = {
   lastZ: number;
   seeT: number;
   stuckT: number;
+  /** Next time a stuck bot may look for another way round. */
+  replanAt: number;
   nades: NadeBag;
   stunUntil: number;
   role: BotRole;
@@ -165,6 +167,7 @@ function makeBot(scene: THREE.Scene, world: World, match: Match, slot: Slot): Bo
     lastZ: spawn.z,
     seeT: 0,
     stuckT: 0,
+    replanAt: 0,
     nades: fullNades(),
     stunUntil: 0,
     role: "route",
@@ -247,6 +250,8 @@ export type Fighter = {
   z: number;
   alive: boolean;
 };
+
+const ROOM = 0.85;
 
 export function updateBots(
   bots: Bot[],
@@ -379,6 +384,8 @@ export function updateBots(
       roam(b, dt, colliders, time, world);
     }
 
+    makeRoom(b, bots, dt, colliders);
+
     const gh = groundHeight(colliders, b.x, b.z, RADIUS, b.y);
     if (b.y > gh + 0.1) b.y = Math.max(gh, b.y - 12 * dt);
     else b.y = gh;
@@ -402,10 +409,36 @@ export function updateBots(
   return { cutting };
 }
 
+/** Two rifles can't stand in one pair of boots. Ease apart, never through a wall or off a ledge. */
+function makeRoom(b: Bot, bots: Bot[], dt: number, colliders: Aabb[]) {
+  for (const o of bots) {
+    if (o === b || o.hp <= 0 || Math.abs(o.y - b.y) > 1.2) continue;
+    let dx = b.x - o.x;
+    let dz = b.z - o.z;
+    let d = Math.hypot(dx, dz);
+    if (d >= ROOM) continue;
+    if (d < 0.02) {
+      dx = Math.cos(b.id * 2.4);
+      dz = Math.sin(b.id * 2.4);
+      d = 1;
+    }
+    const push = Math.min((ROOM - Math.min(d, ROOM)) * 0.5 + 0.004, 1.4 * dt);
+    const c = collideXZ(colliders, b.x + (dx / d) * push, b.z + (dz / d) * push, RADIUS, b.y + 0.08, b.y + 1.7);
+    if (Math.hypot(c.x - b.x, c.z - b.z) > push * 1.5) continue;
+    if (groundHeight(colliders, c.x, c.z, RADIUS, b.y) < b.y - 0.6) continue;
+    b.x = c.x;
+    b.z = c.z;
+  }
+}
+
 function assignTactics(bots: Bot[], world: World, match: Match, time: number) {
   const living = bots.filter((b) => b.hp > 0 && slotById(match, b.id)?.alive);
   const plant = plantingTeam(match);
   const watch = watchingTeam(match);
+  // Whoever already has the job keeps it unless someone is clearly closer; otherwise two
+  // bots side by side swap it every tick and neither sets off.
+  const onIt = living.find((b) => b.role === "recover" || b.role === "cut")?.id;
+  const toWire = (b: Bot) => distanceToWire(b, match) - (b.id === onIt ? 4 : 0);
   for (const b of living) {
     b.role = "route";
     b.site = b.homeSite;
@@ -426,7 +459,7 @@ function assignTactics(bots: Bot[], world: World, match: Match, time: number) {
     setHomeSupport(watch);
     const cutters = living
       .filter((b) => b.team === watch)
-      .sort((a, b) => distanceToWire(a, match) - distanceToWire(b, match) || a.id - b.id);
+      .sort((a, b) => toWire(a) - toWire(b) || a.id - b.id);
     cutters.forEach((b, i) => {
       b.role = i === 0 ? "cut" : "hold";
       if (i === 0) b.anchor.copy(wirePoint(match));
@@ -438,7 +471,7 @@ function assignTactics(bots: Bot[], world: World, match: Match, time: number) {
   if (match.wire.mode === "ground") {
     const recoverers = living
       .filter((b) => b.team === plant)
-      .sort((a, b) => distanceToWire(a, match) - distanceToWire(b, match) || a.id - b.id);
+      .sort((a, b) => toWire(a) - toWire(b) || a.id - b.id);
     const index = { loft: 0, well: 0 };
     recoverers.forEach((b, i) => {
       b.role = i === 0 ? "recover" : b.homeSite === recoverers[0]?.homeSite ? "escort" : "hold";
@@ -601,7 +634,7 @@ function seek(b: Bot, target: THREE.Vector3, dt: number, colliders: Aabb[], time
   const dx = target.x - b.x;
   const dz = target.z - b.z;
   const len = Math.hypot(dx, dz);
-  if (len < 0.45) return;
+  if (len < 0.12) return;
   if (b.stuckT > 0.4) {
     const around = unstickToward(b, target, colliders);
     if (around && Math.hypot(around.x - b.x, around.z - b.z) < 2.2) {
@@ -611,7 +644,19 @@ function seek(b: Bot, target: THREE.Vector3, dt: number, colliders: Aabb[], time
   }
   const want = Math.atan2(-(target.x - b.x), -(target.z - b.z));
   b.yaw = dampAngle(b.yaw, want, dt * 5);
-  slideToward(b, target.x, target.z, dt, colliders, time);
+  slideToward(b, target.x, target.z, dt, colliders, time, target.y);
+}
+
+/** At a waypoint, and on its floor rather than under it. */
+function reached(b: Bot, p: THREE.Vector3) {
+  const dy = Math.abs(p.y - b.y);
+  // Turning early is fine on the flat; at the foot of stairs it misses the first tread.
+  return Math.hypot(p.x - b.x, p.z - b.z) < (dy > 0.3 ? 0.22 : 0.6) && dy < 1.2;
+}
+
+/** Slipped off the stairs: standing below or above the waypoint. */
+function wrongFloor(b: Bot, p: THREE.Vector3) {
+  return Math.hypot(p.x - b.x, p.z - b.z) < 0.6 && Math.abs(p.y - b.y) >= 1.2;
 }
 
 /** Follow a cached path for changing tactical goals; never make objective work rely on local steering alone. */
@@ -623,12 +668,13 @@ function moveTo(b: Bot, goal: THREE.Vector3, dt: number, colliders: Aabb[], time
   }
   while (b.taskWp < b.taskPath.length - 1) {
     const waypoint = b.taskPath[b.taskWp]!;
-    if (Math.hypot(waypoint.x - b.x, waypoint.z - b.z) >= 0.6) break;
+    if (!reached(b, waypoint)) break;
     b.taskWp += 1;
   }
   const target = b.taskPath[b.taskWp] ?? goal;
   if (Math.hypot(target.x - b.x, target.z - b.z) < 0.45 && Math.abs(target.y - b.y) < 1.7) return;
-  if (b.stuckT > 0.65) {
+  if ((b.stuckT > 0.65 || wrongFloor(b, target)) && time > b.replanAt) {
+    b.replanAt = time + 0.8;
     b.taskGoal = null;
     b.taskPath = [];
     b.taskWp = 0;
@@ -656,7 +702,7 @@ function roam(b: Bot, dt: number, colliders: Aabb[], time: number, world: World)
   const dx = target.x - b.x;
   const dz = target.z - b.z;
   const len = Math.hypot(dx, dz);
-  if (len < 0.6) {
+  if (reached(b, target)) {
     if (b.wp < b.path.length - 1) b.wp += 1;
     else if (b.style === 2) {
       b.pauseUntil = time + 0.8 + (b.id % 4) * 0.35;
@@ -672,7 +718,8 @@ function roam(b: Bot, dt: number, colliders: Aabb[], time: number, world: World)
       seek(b, target, dt, colliders, time);
       return;
     }
-  } else if (b.stuckT > 0.65) {
+  } else if ((b.stuckT > 0.65 || wrongFloor(b, target)) && time > b.replanAt) {
+    b.replanAt = time + 0.8;
     const here = snapWalk(colliders, new THREE.Vector3(b.x, b.y, b.z), world.bounds);
     if (here && Math.hypot(here.x - b.x, here.z - b.z) > 0.08) {
       b.x = here.x;
@@ -712,7 +759,8 @@ function strafeMove(b: Bot, dt: number, colliders: Aabb[], time: number) {
   slideToward(b, b.x - fz * side * 4, b.z + fx * side * 4, dt, colliders, time);
 }
 
-function slideToward(b: Bot, tx: number, tz: number, dt: number, colliders: Aabb[], time: number) {
+function slideToward(b: Bot, tx: number, tz: number, dt: number, colliders: Aabb[], time: number, ty = b.y) {
+  const near = colliders.filter((k) => k.min.x < b.x + 1.5 && k.max.x > b.x - 1.5 && k.min.z < b.z + 1.5 && k.max.z > b.z - 1.5);
   const dx = tx - b.x;
   const dz = tz - b.z;
   const dist = Math.hypot(dx, dz) || 1;
@@ -722,28 +770,40 @@ function slideToward(b: Bot, tx: number, tz: number, dt: number, colliders: Aabb
   const spreads = [0, 0.32, -0.32, 0.7, -0.7, 1.15, -1.15, 1.65, -1.65, Math.PI / 2, -Math.PI / 2];
   let bestX = b.x;
   let bestZ = b.z;
+  let bestY = b.y;
   let bestScore = -1e9;
   for (const a of spreads) {
     const ang = base + a + sway * (a === 0 ? 1 : 0.2);
-    const c = collideXZ(
-      colliders,
-      b.x + Math.cos(ang) * stepLen,
-      b.z + Math.sin(ang) * stepLen,
-      RADIUS,
-      b.y + 0.08,
-      b.y + 1.7,
-    );
+    const nx = b.x + Math.cos(ang) * stepLen;
+    const nz = b.z + Math.sin(ang) * stepLen;
+    let c = collideXZ(near, nx, nz, RADIUS, b.y + 0.08, b.y + 1.7);
+    let y = b.y;
+    if (Math.hypot(c.x - nx, c.z - nz) > stepLen * 0.4) {
+      // Feet against a tread: step up onto it.
+      const up = groundHeight(near, c.x, c.z, RADIUS + 0.01, b.y);
+      if (up > b.y + 0.02) {
+        const over = collideXZ(near, nx, nz, RADIUS, up + 0.08, up + 1.7);
+        if (Math.hypot(over.x - nx, over.z - nz) < stepLen * 0.4) {
+          c = over;
+          y = up;
+        }
+      }
+    }
     const moved = Math.hypot(c.x - b.x, c.z - b.z);
     if (moved < stepLen * 0.12) continue;
     const remain = Math.hypot(tx - c.x, tz - c.z);
-    const score = (dist - remain) * 6 + moved * 0.4 - Math.abs(a) * 0.14;
+    let score = (dist - remain) * 6 + moved * 0.4 - Math.abs(a) * 0.14;
+    // Keep to the stairs unless the way on really is down.
+    if (ty > b.y - 0.6 && groundHeight(near, c.x, c.z, RADIUS, y) < b.y - 1) score -= 2;
     if (score > bestScore) {
       bestScore = score;
       bestX = c.x;
       bestZ = c.z;
+      bestY = y;
     }
   }
   if (bestScore < -1e8) return;
+  b.y = bestY;
   b.x = bestX;
   b.z = bestZ;
 }
@@ -775,6 +835,7 @@ export function resetBots(bots: Bot[], world: World, match: Match) {
     b.lastZ = spawn.z;
     b.seeT = 0;
     b.stuckT = 0;
+    b.replanAt = 0;
     b.stunUntil = 0;
     b.role = "route";
     b.anchor.copy(spawn);

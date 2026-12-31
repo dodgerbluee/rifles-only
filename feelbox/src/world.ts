@@ -842,5 +842,23 @@ export function inSite(world: World, id: Site["id"], x: number, z: number, y: nu
 export function spawnYaw(spawn: THREE.Vector3, world: World) {
   const cx = (world.bounds.minX + world.bounds.maxX) * 0.5;
   const cz = (world.bounds.minZ + world.bounds.maxZ) * 0.5;
-  return Math.atan2(-(cx - spawn.x), -(cz - spawn.z));
+  const mid = Math.atan2(-(cx - spawn.x), -(cz - spawn.z));
+  // Toward the middle, but down the street rather than into the wall beside it.
+  const eye = new THREE.Vector3(spawn.x, spawn.y + 1.6, spawn.z);
+  let best = mid;
+  let most = -1e9;
+  for (let i = -7; i <= 7; i++) {
+    const yaw = mid + i * 0.2;
+    let open = 0;
+    for (const side of [-0.12, 0, 0.12]) {
+      const a = yaw + side;
+      open += Math.min(24, rayShot(eye, new THREE.Vector3(-Math.sin(a), 0, -Math.cos(a)), 24, world.colliders)?.dist ?? 24) / 3;
+    }
+    const score = open - Math.abs(i) * 1.1;
+    if (score > most) {
+      most = score;
+      best = yaw;
+    }
+  }
+  return best;
 }

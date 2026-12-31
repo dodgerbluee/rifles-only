@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { nadeGeometry, nadeMesh } from "./nades";
 import { rayWorld, type Aabb } from "./world";
 
 export type NadeKind = "smoke" | "frag" | "stun" | "flash";
@@ -209,8 +210,6 @@ export function updateSmoke(
       const pos = n.pos.clone();
       const kind = n.kind;
       scene.remove(n.mesh);
-      n.mesh.geometry.dispose();
-      (n.mesh.material as THREE.Material).dispose();
       nades.splice(i, 1);
       if (kind === "smoke") spawnCloud(scene, pos);
       const pop: NadePop = { kind, x: pos.x, y: pos.y, z: pos.z, throwerId: n.throwerId };
@@ -232,7 +231,8 @@ export function updateSmoke(
   }
 }
 
-function makeNadeMesh(kind: NadeKind) {
+function makeNadeMesh(kind: NadeKind): THREE.Mesh {
+  if (typeof document !== "undefined") return nadeMesh(kind);
   const geo = new THREE.CylinderGeometry(0.045, 0.05, 0.13, 8);
   const mat = new THREE.MeshStandardMaterial({
     color: NADE_COLOR[kind],
@@ -247,6 +247,8 @@ function makeNadeMesh(kind: NadeKind) {
 function spawnCloud(scene: THREE.Scene, pos: THREE.Vector3) {
   const root = new THREE.Group();
   root.position.copy(pos);
+  // In the browser the volumetric pass draws smoke; the puffs only track its shape.
+  root.visible = typeof document === "undefined";
   const puffs: Cloud["puffs"] = [];
   for (let i = 0; i < 16; i++) {
     const mat = PUFF_MAT.clone();
@@ -324,8 +326,6 @@ export function applyNadeSnap(scene: THREE.Scene, snaps: AirNade[]) {
   while (nades.length > snaps.length) {
     const n = nades.pop()!;
     scene.remove(n.mesh);
-    n.mesh.geometry.dispose();
-    (n.mesh.material as THREE.Material).dispose();
   }
   while (nades.length < snaps.length) {
     const mesh = makeNadeMesh("smoke");
@@ -344,7 +344,8 @@ export function applyNadeSnap(scene: THREE.Scene, snaps: AirNade[]) {
     const s = snaps[i]!;
     const n = nades[i]!;
     if (n.kind !== s.kind) {
-      (n.mesh.material as THREE.MeshStandardMaterial).color.set(NADE_COLOR[s.kind]);
+      if (typeof document !== "undefined") n.mesh.geometry = nadeGeometry(s.kind);
+      else (n.mesh.material as THREE.MeshStandardMaterial).color.set(NADE_COLOR[s.kind]);
       n.kind = s.kind;
     }
     n.pos.set(s.x, s.y, s.z);

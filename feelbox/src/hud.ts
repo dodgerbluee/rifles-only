@@ -1,7 +1,7 @@
 import type { World } from "./world";
 import { siteCentroid, siteOutlineEdges, sitePads } from "./world";
-import { actorTag, displayName, formatTime, plantedTag, plantingTeam, podiumSide, podiumWho, waitingForPlayers, type Match, type Team } from "./match";
-import { radarHeading, worldToRadar } from "./radar";
+import { actorTag, displayName, formatTime, plantingTeam, podiumSide, podiumWho, waitingForPlayers, type Match, type Team } from "./match";
+import { radarHeading, radarSize, worldToRadar } from "./radar";
 import { tuning } from "./tuning";
 import { holdScoreboard, kd, line, podiumStat, topThree } from "./stats";
 import { currentCrosshair, paintCrosshair } from "./crosshair";
@@ -10,42 +10,46 @@ import { prefs } from "./prefs";
 export { holdScoreboard };
 import { killWayIcons, type KillFeedItem } from "./net";
 
-const deathEl = document.querySelector<HTMLElement>("#death")!;
-const deathBy = document.querySelector("#death-by")!;
-const deathAt = document.querySelector("#death-at")!;
-const deathCount = document.querySelector("#death-count")!;
-const deathWhere = document.querySelector("#death-where")!;
-const spawnBanner = document.querySelector<HTMLElement>("#spawn-banner")!;
-const hpFill = document.querySelector<HTMLElement>("#hp-fill")!;
-const hpNum = document.querySelector("#hp-num")!;
-const hpStatus = document.querySelector<HTMLElement>("#hp-status")!;
-const hpMaxEl = document.querySelector("#hp-max")!;
-const stanceEl = document.querySelector("#stance")!;
-const locEl = document.querySelector("#loc")!;
-const lastDmgEl = document.querySelector("#last-dmg")!;
-const ammoEl = document.querySelector("#ammo-count") ?? document.querySelector("#ammo")!;
-const ammoRounds = document.querySelector<HTMLElement>("#ammo-rounds");
-const nadeEl = document.querySelector("#nades")!;
-const scoreEl = document.querySelector("#score")!;
-const mapCanvas = document.querySelector<HTMLCanvasElement>("#minimap")!;
-const mapCtx = mapCanvas.getContext("2d")!;
-const emberScoreEl = document.querySelector("#ember-score")!;
-const stoneScoreEl = document.querySelector("#stone-score")!;
-const clockEl = document.querySelector("#clock")!;
-const roundTag = document.querySelector("#round-tag")!;
-const roundResult = document.querySelector<HTMLElement>("#round-result");
-const promptEl = document.querySelector("#prompt")!;
-const useBar = document.querySelector<HTMLElement>("#use-bar")!;
-const useFill = document.querySelector<HTMLElement>("#use-fill")!;
-const cookBar = document.querySelector<HTMLElement>("#cook-bar")!;
-const cookFill = document.querySelector<HTMLElement>("#cook-fill")!;
-const specEl = document.querySelector<HTMLElement>("#spec")!;
-const rosterEl = document.querySelector("#roster")!;
-const joinNote = document.querySelector("#join-note")!;
-const killFeedEl = document.querySelector<HTMLElement>("#killfeed");
+const need = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 
-const MAP_W = 220;
-const MAP_H = 176;
+const deathEl = need("#death");
+const deathBy = need("#death-by");
+const deathAt = need("#death-at");
+const deathCount = need("#death-count");
+const deathWhere = need("#death-where");
+const deathKicker = need("#death .kicker");
+const spawnBanner = need("#spawn-banner");
+const hpFill = need("#hp-fill");
+const hpNum = need("#hp-num");
+const hpStatus = need("#hp-status");
+const hpMaxEl = need("#hp-max");
+const stanceEl = need("#stance");
+const locEl = need("#loc");
+const lastDmgEl = need("#last-dmg");
+const ammoBox = need("#ammo");
+const ammoEl = need("#ammo-count");
+const ammoRounds = need("#ammo-rounds");
+const nadeEl = need("#nades");
+const scoreEl = need("#score");
+const mapTitleEl = need(".map-head span");
+const mapCanvas = need<HTMLCanvasElement>("#minimap");
+const mapCtx = mapCanvas.getContext("2d")!;
+const emberScoreEl = need("#ember-score");
+const stoneScoreEl = need("#stone-score");
+const clockEl = need("#clock");
+const roundTag = need("#round-tag");
+const roundResult = need("#round-result");
+const promptEl = need("#prompt");
+const useBar = need("#use-bar");
+const useFill = need("#use-fill");
+const cookBar = need("#cook-bar");
+const cookFill = need("#cook-fill");
+const specEl = need("#spec");
+const rosterEl = need("#roster");
+const joinNote = need("#join-note");
+const killFeedEl = need("#killfeed");
+const killNote = need("#kill-note");
+const crosshairEl = need("#crosshair");
 
 export const RESPAWN_DELAY = 4.2;
 
@@ -72,16 +76,84 @@ export function healthStatus(hp: number, alive: boolean) {
   return "Stable";
 }
 
+
+/* The HUD ticks every frame, so every write goes through these and only lands on a change. */
+const seen = new WeakMap<Element, Record<string, unknown>>();
+
+function changed(el: Element, key: string, value: unknown) {
+  let row = seen.get(el);
+  if (!row) seen.set(el, (row = {}));
+  if (row[key] === value) return false;
+  row[key] = value;
+  return true;
+}
+
+function text(el: Element, value: string) {
+  if (changed(el, "text", value)) el.textContent = value;
+}
+
+function html(el: Element, value: string) {
+  if (changed(el, "text", value)) el.innerHTML = value;
+}
+
+function flag(el: Element, cls: string, on: boolean) {
+  if (changed(el, `.${cls}`, on)) el.classList.toggle(cls, on);
+}
+
+function fill(el: HTMLElement, k: number) {
+  const v = Math.max(0, Math.min(1, k)).toFixed(3);
+  if (changed(el, "fill", v)) el.style.transform = `scaleX(${v})`;
+}
+
+/** Restart a one-shot CSS animation. Only call this on an event, never per frame. */
+function replay(el: HTMLElement, cls = "on") {
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+}
+
+const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ESC[c]!);
+
+/** The sim still says Bomb in a few strings. Players read the Wire. */
+const wire = (s: string) => s.replace(/^Time died.*sat$/, "Time ran out before the plant").replace(/\bBomb\b/g, "Wire").replace(/\bbomb\b/g, "Wire").replace(/\bBOMB\b/g, "WIRE");
+
+const KEY_NAMES = /^(LMB|RMB|WASD|Space|Esc|Tab|[EF])(?=\s|$)/;
+
+/** "E take over · LMB next" becomes key caps with labels. */
+function keyLine(s: string) {
+  return s
+    .split(" · ")
+    .map((part) => {
+      const key = KEY_NAMES.exec(part)?.[1];
+      if (!key) return `<span>${esc(part)}</span>`;
+      const label = part.slice(key.length).trim();
+      return `<span class="key-hint"><kbd>${key}</kbd>${esc(label.charAt(0).toUpperCase() + label.slice(1))}</span>`;
+    })
+    .join("");
+}
+
+let lastMatch: Match | null = null;
+let lastSites: World["sites"] = [];
+
 let spawnBannerUntil = 0;
 
 export function showSpawn(place: string, time: number) {
-  spawnBanner.textContent = `Deployed · ${place}`;
-  spawnBanner.classList.add("on");
-  spawnBannerUntil = time + 2.4;
+  const [dock, ...rest] = wire(place).split(" · ");
+  const order = rest.join(" · ");
+  html(
+    spawnBanner,
+    `<b>${esc(dock ?? "")}</b>${order ? `<span>${esc(order.charAt(0).toUpperCase() + order.slice(1))}</span>` : ""}`,
+  );
+  replay(spawnBanner);
+  spawnBannerUntil = time + 3.6;
 }
 
 export function tickBanners(time: number) {
-  if (time > spawnBannerUntil) spawnBanner.classList.remove("on");
+  if (spawnBannerUntil && time > spawnBannerUntil) {
+    spawnBannerUntil = 0;
+    spawnBanner.classList.remove("on");
+  }
 }
 
 export function showDeath(opts: {
@@ -94,51 +166,90 @@ export function showDeath(opts: {
   deathEl.classList.add("on");
   deathEl.classList.remove("dim");
   document.body.classList.add("dead");
-  deathBy.textContent = opts.killer.startsWith("by ") ? opts.killer : `by ${opts.killer}`;
-  deathAt.textContent = `Went down at ${opts.place}`;
+  text(deathKicker, "Killed by");
+  text(deathBy, wire(opts.killer.replace(/^by /, "")));
+  text(deathAt, `You went down at ${opts.place}`);
   if (opts.killcam) {
-    deathCount.textContent = "Killcam";
-    deathWhere.textContent = "E skip · E again take over a bot";
+    text(deathCount, "Killcam");
+    html(deathWhere, keyLine("E skip · E again to take over a bot"));
     return;
   }
   const secs = Math.max(0, Math.ceil(opts.remain));
-  deathCount.textContent =
-    opts.remain < 0 ? "Out this round" : secs <= 0 ? "Deploying now" : `Deploying in ${secs}`;
-  deathWhere.textContent =
+  text(deathCount, opts.remain < 0 ? "Out this round" : secs <= 0 ? "Deploying now" : `Deploying in ${secs}`);
+  html(
+    deathWhere,
     opts.remain < 0
-      ? "LMB spectate · RMB free look · E take over a bot"
-      : `${opts.spawnName} · full health · 5 rounds · 2 smokes`;
+      ? keyLine("LMB spectate · RMB free look · E take over a bot")
+      : `<span>${esc(opts.spawnName)}</span>`,
+  );
 }
 
 export function hideDeath() {
-  deathEl.classList.remove("on");
-  deathEl.classList.remove("dim");
+  deathEl.classList.remove("on", "dim");
   document.body.classList.remove("dead");
-  specEl.classList.remove("on");
+  setSpec(null);
 }
 
 export function hideDeathOverlay() {
-  deathEl.classList.remove("on");
-  deathEl.classList.remove("dim");
+  deathEl.classList.remove("on", "dim");
 }
 
-export function setRoundResult(text: string | null, win = false) {
-  if (!roundResult) return;
-  roundResult.classList.toggle("on", !!text);
-  roundResult.classList.toggle("win", !!text && win);
-  roundResult.classList.toggle("loss", !!text && !win);
-  roundResult.textContent = text ?? "";
+function siteName(id: string | null | undefined) {
+  const site = lastSites.find((s) => s.id === id);
+  return site ? site.name || site.call : "";
+}
+
+export function setRoundResult(msg: string | null, win = false) {
+  if (!msg) {
+    roundResult.classList.remove("on");
+    return;
+  }
+  const m = lastMatch;
+  const planted = /planted/i.test(msg);
+  const site = siteName(m?.wire.site);
+  const kick = planted ? (site ? `Planted at ${site}` : "Planted") : `Round ${m?.round ?? ""}`;
+  const head = planted ? "The Wire is live" : /victory/i.test(msg) ? "Round won" : /loss/i.test(msg) ? "Round lost" : wire(msg);
+  const sub = planted ? (win ? "Keep them off it" : "Get there and cut it") : wire(m?.endText ?? "");
+  const score =
+    m && !planted
+      ? `<span class="rr-score"><em class="ember">${m.emberScore}</em><i></i><em class="stone">${m.stoneScore}</em></span>`
+      : "";
+  roundResult.innerHTML = `<span class="rr-kick">${esc(kick)}</span><b>${esc(head)}</b><span class="rr-rule"></span><span class="rr-sub">${esc(sub)}</span>${score}`;
+  roundResult.classList.toggle("win", win && !planted);
+  roundResult.classList.toggle("loss", !win && !planted);
+  roundResult.classList.toggle("plant", planted);
+  replay(roundResult);
 }
 
 export function setCook(on: boolean, k = 0) {
-  cookBar.classList.toggle("on", on && k > 0.02);
-  cookFill.style.width = `${Math.min(100, k * 100)}%`;
+  flag(cookBar, "on", on && k > 0.02);
+  if (on) fill(cookFill, k);
 }
 
-export function setSpec(line: string | null) {
-  specEl.classList.toggle("on", !!line);
-  if (line) specEl.textContent = line;
+export function setSpec(msg: string | null) {
+  flag(specEl, "on", !!msg);
+  if (msg) html(specEl, keyLine(msg));
 }
+
+const NADES = [
+  ["smoke", "Smoke"],
+  ["frag", "Frag"],
+  ["stun", "Stun"],
+  ["flash", "Flash"],
+] as const;
+nadeEl.innerHTML = NADES.map(
+  ([k, name]) => `<span class="nd" title="${name}"><svg aria-hidden="true"><use href="#i-${k}"/></svg><b>0</b></span>`,
+).join("");
+const nadeCells = NADES.map(([k], i) => {
+  const root = nadeEl.children[i] as HTMLElement;
+  return { k, root, n: root.querySelector("b")! };
+});
+
+const ROUND_HTML =
+  '<svg class="rd-ghost" aria-hidden="true"><use href="#i-round"/></svg><svg class="rd-live" aria-hidden="true"><use href="#i-round"/></svg>';
+
+const LOW_HP = 34;
+let shownDamage = "";
 
 export function updateHud(opts: {
   hp: number;
@@ -172,56 +283,142 @@ export function updateHud(opts: {
   spread?: number;
 }) {
   const { hp, hpMax, alive } = opts;
-  hpFill.style.width = `${Math.max(0, (hp / hpMax) * 100)}%`;
-  hpFill.classList.toggle("low", hp <= 34 && alive);
-  hpFill.classList.toggle("mid", hp > 34 && hp <= 66 && alive);
-  hpNum.textContent = String(Math.max(0, Math.round(hp)));
-  hpMaxEl.textContent = `/ ${hpMax}`;
-  hpStatus.textContent = healthStatus(hp, alive);
-  hpStatus.dataset.state = healthStatus(hp, alive);
-  stanceEl.textContent = opts.stance;
-  locEl.textContent = opts.world.placeName?.(opts.x, opts.z, opts.y) ?? placeName(opts.x, opts.z, opts.y);
-  lastDmgEl.textContent = opts.lastDamage;
+  lastSites = opts.world.sites;
+  const low = alive && hp <= LOW_HP;
+  fill(hpFill, hp / hpMax);
+  flag(hpFill, "low", low);
+  flag(hpFill, "mid", hp > LOW_HP && hp <= 66 && alive);
+  flag(hpNum, "low", low);
+  text(hpNum, String(Math.max(0, Math.round(hp))));
+  text(hpMaxEl, `/ ${hpMax}`);
+  const status = healthStatus(hp, alive);
+  text(hpStatus, status);
+  if (changed(hpStatus, "state", status)) hpStatus.dataset.state = status;
+  flag(document.body, "crit", low);
+  text(stanceEl, opts.stance);
+  flag(stanceEl, "idle", opts.stance === "Stand" || !alive);
+  text(locEl, opts.world.placeName?.(opts.x, opts.z, opts.y) ?? placeName(opts.x, opts.z, opts.y));
+  if (opts.lastDamage !== shownDamage) {
+    shownDamage = opts.lastDamage;
+    if (shownDamage.startsWith("−")) {
+      text(lastDmgEl, shownDamage);
+      replay(lastDmgEl);
+    } else lastDmgEl.classList.remove("on");
+  }
+
   const nade = opts.nadeKind ?? "smoke";
   const bag = opts.nades ?? { smoke: opts.smokes, frag: 0, stun: 0, flash: 0 };
-  if (opts.weapon === "knife") ammoEl.textContent = "KNIFE";
-  else if (opts.weapon === "smoke" || opts.weapon === "frag" || opts.weapon === "stun" || opts.weapon === "flash") {
-    ammoEl.textContent = `${opts.weapon.toUpperCase()} ${bag[opts.weapon]}`;
-  } else ammoEl.textContent = `${opts.mag} / ${opts.magMax}`;
-  if (ammoRounds) {
-    const filling =
-      opts.reloading > 0 && opts.weapon !== "knife" && opts.weapon !== "smoke" && opts.weapon !== "frag"
-        ? Math.round((1 - Math.min(1, opts.reloading / 1.45)) * opts.magMax)
-        : opts.mag;
-    const slots = opts.weapon === "knife" || opts.weapon === "smoke" || opts.weapon === "frag" || opts.weapon === "stun" || opts.weapon === "flash" ? 0 : opts.magMax;
-    while (ammoRounds.childElementCount < slots) {
-      const s = document.createElement("span");
-      s.className = "rd";
-      ammoRounds.append(s);
-    }
-    while (ammoRounds.childElementCount > slots) ammoRounds.lastElementChild?.remove();
-    const kids = ammoRounds.children;
-    for (let i = 0; i < kids.length; i++) {
-      const el = kids[i] as HTMLElement;
-      const on = i < (opts.reloading > 0 ? Math.max(opts.mag, filling) : opts.mag);
-      el.classList.toggle("on", on && (opts.reloading <= 0 || i < opts.mag || i < filling));
-      el.classList.toggle("filling", opts.reloading > 0 && i >= opts.mag && i < filling);
+  const held = NADES.find(([k]) => k === opts.weapon);
+  const stowed = opts.weapon === "knife" || !!held;
+  text(
+    ammoEl,
+    held ? held[1] : opts.weapon === "knife" ? "Knife" : opts.reloading > 0 ? "Reloading" : opts.mag <= 0 ? "Empty" : opts.rifleName ?? "Rifle",
+  );
+  flag(ammoBox, "stowed", stowed);
+  flag(ammoBox, "dry", !stowed && opts.mag <= 0);
+  const filled = opts.reloading > 0 && !stowed ? Math.round((1 - Math.min(1, opts.reloading / 1.45)) * opts.magMax) : 0;
+  const loaded = Math.max(opts.mag, filled);
+  if (changed(ammoRounds, "slots", opts.magMax)) {
+    ammoRounds.replaceChildren(
+      ...Array.from({ length: opts.magMax }, () => {
+        const el = document.createElement("span");
+        el.className = "rd";
+        el.innerHTML = ROUND_HTML;
+        return el;
+      }),
+    );
+  }
+  if (changed(ammoRounds, "loaded", loaded)) {
+    ammoRounds.setAttribute("aria-label", `${loaded} of ${opts.magMax} rounds`);
+    for (let i = 0; i < ammoRounds.children.length; i++) {
+      const el = ammoRounds.children[i]!;
+      el.classList.toggle("on", i < loaded);
+      el.classList.toggle("next", i === loaded - 1);
     }
   }
-  nadeEl.textContent =
-    opts.loadoutKeys ??
-    `1 KAR · 2 KNIFE · 3 KNIFE · 4 ${nade.toUpperCase()}  S${bag.smoke} F${bag.frag} T${bag.stun} H${bag.flash}`;
-  nadeEl.classList.toggle("empty", bag[nade] <= 0);
-  scoreEl.textContent = `${opts.kills} / ${opts.deaths}`;
-  const ch = document.querySelector<HTMLElement>("#crosshair");
-  if (ch) paintCrosshair(ch, currentCrosshair(prefs), opts.spread ?? 0);
-  const mapTitle = document.querySelector(".map-head span");
-  if (mapTitle && opts.world.title) mapTitle.textContent = opts.world.title;
+  for (const c of nadeCells) {
+    text(c.n, String(bag[c.k]));
+    flag(c.root, "empty", bag[c.k] <= 0);
+    flag(c.root, "on", !!held && c.k === nade);
+  }
+  text(scoreEl, `${opts.kills} / ${opts.deaths}`);
+  noteKillCount(opts.kills);
+
+  const ch = currentCrosshair(prefs);
+  const spread = opts.spread ?? 0;
+  const look = `${ch.style}${ch.length},${ch.thickness},${ch.gap},${ch.outline}${ch.outlineThickness},${ch.dot}${ch.t}${ch.r},${ch.g},${ch.b},${ch.a}|${spread.toFixed(1)}|${innerHeight}`;
+  if (changed(crosshairEl, "look", look)) paintCrosshair(crosshairEl, ch, spread);
+  if (opts.world.title) text(mapTitleEl, opts.world.title);
+  flag(mapTitleEl.parentElement!, "same", mapTitleEl.textContent === locEl.textContent);
   drawMinimap(opts.world, opts.x, opts.z, opts.yaw, opts.bots, alive, opts.clouds, opts.air, {
     youTeam: opts.youTeam,
     enemies: opts.minimapEnemies !== false,
     bomb: opts.bomb,
   });
+}
+
+const INK = "9, 13, 20";
+const BONE = "236, 231, 219";
+const AMBER = "#f2a33c";
+const TEAM_INK: Record<string, string> = { ember: "#ff6a3d", stone: "#8fd0f7" };
+
+/** Walls and sites never move in a round, so they are drawn once and stamped each frame. */
+const plate = document.createElement("canvas");
+let plateFor: World["colliders"] | null = null;
+let plateKey = "";
+let mapW = 0;
+let mapH = 0;
+let mapFitH = 0;
+
+function fitMinimap(world: World) {
+  const key = `${innerHeight}|${devicePixelRatio}|${world.colliders.length}|${world.bounds.minX},${world.bounds.maxX},${world.bounds.minZ},${world.bounds.maxZ}`;
+  if (plateFor === world.colliders && plateKey === key) return;
+  plateFor = world.colliders;
+  plateKey = key;
+  const size = radarSize(world.bounds, 250, 236);
+  mapW = size.w;
+  mapH = size.h;
+  const dpr = Math.min(2.5, (devicePixelRatio || 1) * Math.max(1, innerHeight / 900));
+  if (mapFitH !== mapW * 1000 + mapH + dpr / 10) {
+    mapFitH = mapW * 1000 + mapH + dpr / 10;
+    for (const c of [mapCanvas, plate]) {
+      c.width = Math.round(mapW * dpr);
+      c.height = Math.round(mapH * dpr);
+    }
+    mapCanvas.style.width = `${mapW / 16}rem`;
+    mapCanvas.style.height = `${mapH / 16}rem`;
+  }
+  const g = plate.getContext("2d")!;
+  g.setTransform(plate.width / mapW, 0, 0, plate.height / mapH, 0, 0);
+  g.clearRect(0, 0, mapW, mapH);
+  g.fillStyle = `rgba(${INK}, 0.62)`;
+  g.fillRect(0, 0, mapW, mapH);
+  const to = (x: number, z: number) => worldToRadar(x, z, world.bounds, mapW, mapH);
+  const block = (x0: number, x1: number, z0: number, z1: number) => {
+    const a = to(x0, z1);
+    const c = to(x1, z0);
+    g.fillRect(Math.min(a.x, c.x), Math.min(a.y, c.y), Math.max(1, Math.abs(c.x - a.x)), Math.max(1, Math.abs(c.y - a.y)));
+  };
+  for (const b of world.colliders) {
+    const h = b.max.y - b.min.y;
+    if (h <= 0.35 && b.walk && !b.ramp) continue;
+    g.fillStyle = `rgba(${BONE}, ${b.ramp ? 0.16 : h > 1.4 ? 0.34 : 0.2})`;
+    block(b.min.x, b.max.x, b.min.z, b.max.z);
+  }
+  g.font = '700 15px "Archivo Variable", sans-serif';
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  for (const site of world.sites) {
+    const pads = sitePads(site);
+    g.fillStyle = AMBER;
+    for (const e of siteOutlineEdges(pads)) block(e.x - e.sx / 2, e.x + e.sx / 2, e.z - e.sz / 2, e.z + e.sz / 2);
+    const mid = siteCentroid(pads);
+    const p = to(mid.x, mid.z);
+    g.lineWidth = 3;
+    g.strokeStyle = `rgba(${INK}, 0.9)`;
+    g.strokeText(site.call, p.x, p.y + 1);
+    g.fillText(site.call, p.x, p.y + 1);
+  }
 }
 
 function drawMinimap(
@@ -235,195 +432,196 @@ function drawMinimap(
   air: { x: number; z: number }[] = [],
   radar?: { youTeam?: string; enemies?: boolean; bomb?: { x: number; z: number; mode: "carried" | "ground" | "planted" } },
 ) {
-  const dpr = Math.min(2, devicePixelRatio || 1);
-  if (mapCanvas.width !== MAP_W * dpr) {
-    mapCanvas.width = MAP_W * dpr;
-    mapCanvas.height = MAP_H * dpr;
-    mapCanvas.style.width = `${MAP_W}px`;
-    mapCanvas.style.height = `${MAP_H}px`;
-  }
-  mapCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const to = (x: number, z: number) => worldToRadar(x, z, world.bounds, MAP_W, MAP_H);
-
-  mapCtx.clearRect(0, 0, MAP_W, MAP_H);
-  mapCtx.fillStyle = "#2a2e30";
-  mapCtx.fillRect(0, 0, MAP_W, MAP_H);
-
-  for (const b of world.colliders) {
-    const tall = b.max.y - b.min.y > 0.35;
-    if (!tall && b.walk) continue;
-    if (b.ramp) {
-      const a = to(b.min.x, b.max.z);
-      const c = to(b.max.x, b.min.z);
-      const x = Math.min(a.x, c.x);
-      const y = Math.min(a.y, c.y);
-      mapCtx.fillStyle = "#6a5a48";
-      mapCtx.fillRect(x, y, Math.max(1.2, Math.abs(c.x - a.x)), Math.max(1.2, Math.abs(c.y - a.y)));
-      continue;
-    }
-    const a = to(b.min.x, b.max.z);
-    const c = to(b.max.x, b.min.z);
-    const x = Math.min(a.x, c.x);
-    const y = Math.min(a.y, c.y);
-    const w = Math.abs(c.x - a.x);
-    const h = Math.abs(c.y - a.y);
-    mapCtx.fillStyle = b.max.y - b.min.y > 1.4 ? "#5c5648" : "#7a7058";
-    mapCtx.fillRect(x, y, Math.max(1.2, w), Math.max(1.2, h));
-  }
-
-  mapCtx.font = "bold 14px ui-sans-serif, system-ui";
-  mapCtx.textAlign = "center";
-  mapCtx.textBaseline = "middle";
-  for (const site of world.sites) {
-    const pads = sitePads(site);
-    mapCtx.fillStyle = "rgba(212, 180, 90, 0.7)";
-    for (const e of siteOutlineEdges(pads)) {
-      const a = to(e.x - e.sx / 2, e.z + e.sz / 2);
-      const c = to(e.x + e.sx / 2, e.z - e.sz / 2);
-      const x = Math.min(a.x, c.x);
-      const y = Math.min(a.y, c.y);
-      mapCtx.fillRect(x, y, Math.max(1.2, Math.abs(c.x - a.x)), Math.max(1.2, Math.abs(c.y - a.y)));
-    }
-    const mid = siteCentroid(pads);
-    const p = to(mid.x, mid.z);
-    mapCtx.fillStyle = "#efe2b4";
-    mapCtx.fillText(site.call, p.x, p.y + 0.5);
-  }
-
-  const spawn = to(world.playerSpawn.x, world.playerSpawn.z);
-  mapCtx.fillStyle = "#8aa4c4";
-  mapCtx.beginPath();
-  mapCtx.arc(spawn.x, spawn.y, 3.2, 0, Math.PI * 2);
-  mapCtx.fill();
+  fitMinimap(world);
+  const g = mapCtx;
+  const to = (x: number, z: number) => worldToRadar(x, z, world.bounds, mapW, mapH);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, mapCanvas.width, mapCanvas.height);
+  g.drawImage(plate, 0, 0);
+  g.setTransform(mapCanvas.width / mapW, 0, 0, mapCanvas.height / mapH, 0, 0);
 
   for (const cloud of clouds) {
     const p = to(cloud.x, cloud.z);
-    const r = Math.max(4, cloud.radius * to(cloud.x, cloud.z).scale);
-    mapCtx.beginPath();
-    mapCtx.arc(p.x, p.y, r, 0, Math.PI * 2);
-    mapCtx.fillStyle = `rgba(200, 194, 176, ${0.18 + cloud.opacity * 0.28})`;
-    mapCtx.fill();
+    g.beginPath();
+    g.arc(p.x, p.y, Math.max(4, cloud.radius * p.scale), 0, Math.PI * 2);
+    g.fillStyle = `rgba(${BONE}, ${0.14 + cloud.opacity * 0.3})`;
+    g.fill();
+  }
+
+  const me = to(px, pz);
+  if (alive) {
+    g.save();
+    g.translate(me.x, me.y);
+    g.rotate(radarHeading(yaw));
+    const view = g.createRadialGradient(0, 0, 0, 0, 0, 46);
+    view.addColorStop(0, `rgba(${BONE}, 0.34)`);
+    view.addColorStop(1, `rgba(${BONE}, 0)`);
+    g.fillStyle = view;
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.arc(0, 0, 46, -Math.PI / 2 - 0.62, -Math.PI / 2 + 0.62);
+    g.closePath();
+    g.fill();
+    g.restore();
   }
 
   for (const nade of air) {
     const p = to(nade.x, nade.z);
-    mapCtx.beginPath();
-    mapCtx.arc(p.x, p.y, 2.6, 0, Math.PI * 2);
-    mapCtx.fillStyle = "rgba(232, 210, 120, 0.95)";
-    mapCtx.fill();
+    g.beginPath();
+    g.arc(p.x, p.y, 2, 0, Math.PI * 2);
+    g.fillStyle = `rgb(${BONE})`;
+    g.fill();
   }
 
   for (const bot of bots) {
-    if (radar?.youTeam && radar.enemies === false && bot.team !== radar.youTeam) continue;
+    const foe = !!radar?.youTeam && bot.team !== radar.youTeam;
+    if (foe && radar?.enemies === false) continue;
     const p = to(bot.x, bot.z);
-    mapCtx.fillStyle =
-      bot.hp <= 0 ? "#5a4038" : bot.team === "ember" ? "#e85a22" : "#3a90e8";
-    mapCtx.fillRect(p.x - 2.4, p.y - 2.4, 4.8, 4.8);
+    const ink = TEAM_INK[bot.team] ?? `rgb(${BONE})`;
+    if (bot.hp <= 0) {
+      g.strokeStyle = ink;
+      g.globalAlpha = 0.45;
+      g.lineWidth = 1.2;
+      g.beginPath();
+      g.moveTo(p.x - 2.4, p.y - 2.4);
+      g.lineTo(p.x + 2.4, p.y + 2.4);
+      g.moveTo(p.x + 2.4, p.y - 2.4);
+      g.lineTo(p.x - 2.4, p.y + 2.4);
+      g.stroke();
+      g.globalAlpha = 1;
+      continue;
+    }
+    g.beginPath();
+    if (foe) {
+      g.moveTo(p.x, p.y - 4);
+      g.lineTo(p.x + 4, p.y);
+      g.lineTo(p.x, p.y + 4);
+      g.lineTo(p.x - 4, p.y);
+      g.closePath();
+    } else g.arc(p.x, p.y, 2.9, 0, Math.PI * 2);
+    g.fillStyle = ink;
+    g.fill();
+    g.strokeStyle = `rgba(${INK}, 0.85)`;
+    g.lineWidth = 1;
+    g.stroke();
   }
 
   const bomb = radar?.bomb;
-  if (bomb && (bomb.mode === "ground" || bomb.mode === "planted")) {
-    drawBombMarker(to(bomb.x, bomb.z), bomb.mode);
+  if (bomb && bomb.mode !== "carried") drawWireMarker(to(bomb.x, bomb.z), bomb.mode);
+
+  g.save();
+  g.translate(me.x, me.y);
+  g.rotate(radarHeading(yaw));
+  g.beginPath();
+  g.moveTo(0, -6.5);
+  g.lineTo(4.6, 5);
+  g.lineTo(0, 2.6);
+  g.lineTo(-4.6, 5);
+  g.closePath();
+  g.fillStyle = `rgba(${BONE}, ${alive ? 1 : 0.4})`;
+  g.fill();
+  g.strokeStyle = `rgba(${INK}, 0.9)`;
+  g.lineWidth = 1;
+  g.stroke();
+  g.restore();
+}
+
+function drawWireMarker(p: { x: number; y: number }, mode: "ground" | "planted") {
+  const g = mapCtx;
+  const hz = mode === "planted" ? 1.6 : 0.7;
+  const wave = (performance.now() / 1000 * hz) % 1;
+  g.strokeStyle = AMBER;
+  g.globalAlpha = 1 - wave;
+  g.lineWidth = 1.4;
+  g.beginPath();
+  g.arc(p.x, p.y, 4 + wave * (mode === "planted" ? 14 : 8), 0, Math.PI * 2);
+  g.stroke();
+  g.globalAlpha = 1;
+  g.fillStyle = AMBER;
+  g.fillRect(p.x - 3.6, p.y - 2.6, 7.2, 5.2);
+  g.strokeStyle = `rgba(${INK}, 0.9)`;
+  g.lineWidth = 1;
+  g.strokeRect(p.x - 3.6, p.y - 2.6, 7.2, 5.2);
+}
+
+/** Main hands over one prompt string. Actions get a key cap low on the screen; orders sit under the clock. */
+function paintPrompt(prompt: string, m: Match, plantHold: number, cutHold: number) {
+  let act = false;
+  let out = "";
+  const cutting = cutHold > 0.02;
+  const planting = !cutting && plantHold > 0.02;
+  const hold = /^HOLD F · (\w+)/.exec(prompt);
+  if (cutting || planting) {
+    act = true;
+    const left = cutting ? tuning.cut - cutHold : tuning.plant - plantHold;
+    out = `<span>${cutting ? "Cutting the Wire" : "Planting the Wire"}</span><b>${Math.max(0, left).toFixed(1)}</b>`;
+  } else if (hold) {
+    act = true;
+    out = `<kbd>F</kbd><span>Hold to ${hold[1] === "CUT" ? "cut" : "plant"} the Wire</span>`;
+  } else if (m.phase === "live" && /has the Bomb/.test(prompt)) {
+    const [a, b] = lastSites;
+    const names = a && b ? `<b>${esc(a.call)}</b> ${esc(a.name)} or <b>${esc(b.call)}</b> ${esc(b.name)}` : "<b>A</b> or <b>B</b>";
+    out = `<span>You carry the Wire. Plant it at ${names}</span>`;
+  } else if (m.phase === "ending") {
+    out = `<span>${esc(wire(prompt))}</span>`;
   }
-
-  const me = to(px, pz);
-  mapCtx.save();
-  mapCtx.translate(me.x, me.y);
-  mapCtx.rotate(radarHeading(yaw));
-  mapCtx.beginPath();
-  mapCtx.moveTo(0, -7);
-  mapCtx.lineTo(5, 6);
-  mapCtx.lineTo(0, 3);
-  mapCtx.lineTo(-5, 6);
-  mapCtx.closePath();
-  mapCtx.fillStyle = alive ? "#e8f0d8" : "#8a8a80";
-  mapCtx.fill();
-  mapCtx.restore();
-
-  mapCtx.strokeStyle = "rgba(232,217,168,0.35)";
-  mapCtx.lineWidth = 1;
-  mapCtx.strokeRect(0.5, 0.5, MAP_W - 1, MAP_H - 1);
+  flag(promptEl, "act", act);
+  html(promptEl, out);
 }
 
-function drawBombMarker(p: { x: number; y: number }, mode: "ground" | "planted") {
-  const hz = mode === "planted" ? 2.8 : 1.35;
-  const wave = 0.5 + 0.5 * Math.sin((performance.now() / 1000) * hz * Math.PI * 2);
-  const glow = 6.2 + wave * 3.4;
-  mapCtx.beginPath();
-  mapCtx.arc(p.x, p.y, glow, 0, Math.PI * 2);
-  mapCtx.fillStyle = `rgba(255, 72, 28, ${0.16 + wave * 0.28})`;
-  mapCtx.fill();
-
-  mapCtx.beginPath();
-  mapCtx.moveTo(p.x, p.y - 6.4);
-  mapCtx.lineTo(p.x + 5.4, p.y);
-  mapCtx.lineTo(p.x, p.y + 6.4);
-  mapCtx.lineTo(p.x - 5.4, p.y);
-  mapCtx.closePath();
-  mapCtx.fillStyle = mode === "planted" ? "#ff3a18" : "#ff7a20";
-  mapCtx.fill();
-  mapCtx.strokeStyle = "#1a100c";
-  mapCtx.lineWidth = 1.3;
-  mapCtx.stroke();
-
-  mapCtx.beginPath();
-  mapCtx.moveTo(p.x, p.y - 6.4);
-  mapCtx.lineTo(p.x + 1.6, p.y - 10.2);
-  mapCtx.strokeStyle = "#f2e2b0";
-  mapCtx.lineWidth = 1.6;
-  mapCtx.stroke();
-  mapCtx.beginPath();
-  mapCtx.arc(p.x + 1.8, p.y - 10.6, 1.35, 0, Math.PI * 2);
-  mapCtx.fillStyle = wave > 0.55 ? "#ffe8a0" : "#ff4a20";
-  mapCtx.fill();
-}
+let joinShown = "";
+let joinUntil = 0;
+const QUIET_JOIN = /^(Joined · dedicated match|Lobby · pick a server)$/;
 
 export function updateMatchHud(m: Match, prompt: string, extra?: { nextMap?: string }) {
-  emberScoreEl.textContent = String(m.emberScore);
-  stoneScoreEl.textContent = String(m.stoneScore);
-  const timed =
-    m.phase === "planted"
-      ? m.bombTime
-      : m.phase === "ending" || m.phase === "matchover" || m.phase === "settle"
-        ? m.endT
-        : m.timeLeft;
-  if (m.phase === "freeze") clockEl.textContent = waitingForPlayers(m) ? "WAIT" : `IN ${Math.max(0, Math.ceil(m.timeLeft))}`;
-  else if (m.phase === "bestplay") clockEl.textContent = "REEL";
-  else if (m.phase === "planted") clockEl.textContent = formatTime(m.bombTime);
-  else clockEl.textContent = formatTime(timed);
-  clockEl.classList.toggle("bomb", m.phase === "planted");
+  lastMatch = m;
+  text(emberScoreEl, String(m.emberScore));
+  text(stoneScoreEl, String(m.stoneScore));
+  const waiting = waitingForPlayers(m);
+  const over = m.phase === "ending" || m.phase === "matchover" || m.phase === "settle";
+  text(clockEl, waiting ? "–:––" : formatTime(m.phase === "planted" ? m.bombTime : over ? m.endT : m.timeLeft));
+  flag(clockEl, "bomb", m.phase === "planted");
+  flag(clockEl, "idle", waiting || m.phase === "freeze" || over);
+  flag(clockEl, "last", m.phase === "live" && m.timeLeft <= 10);
   const plant = plantingTeam(m);
-  roundTag.textContent =
-    waitingForPlayers(m)
+  const roundName = `<b>Round ${m.round}</b>`;
+  html(
+    roundTag,
+    waiting
       ? "Waiting for players"
       : m.phase === "planted"
-      ? plantedTag(m)
-      : m.phase === "bestplay"
-      ? "Best play"
-      : m.phase === "matchover"
-        ? extra?.nextMap
-          ? `${m.endText} · ${extra.nextMap} in ${Math.max(0, Math.ceil(m.endT))}s`
-          : m.endText
-      : m.phase === "ending" || m.phase === "settle"
-        ? m.endText
-        : `Round ${m.round} · ${plant === "ember" ? "Ember plants" : "Stone plants"}`;
-  promptEl.textContent = prompt;
-  const plantFrac = m.wire.plantHold / tuning.plant;
-  const cutFrac = m.wire.cutHold / tuning.cut;
-  const useFrac = cutFrac > 0 ? cutFrac : plantFrac;
-  useBar.classList.toggle("on", useFrac > 0.02);
-  useFill.style.width = `${Math.min(100, useFrac * 100)}%`;
-  rosterEl.replaceChildren();
-  for (const s of m.slots) {
-    const el = document.createElement("span");
-    el.className = `${s.team}${s.kind === "human" ? " you" : ""}${s.alive ? "" : " down"}`;
-    el.textContent = displayName(s.name);
-    rosterEl.append(el);
+        ? `<span class="live">The Wire is live</span>`
+        : m.phase === "matchover"
+          ? esc(extra?.nextMap ? `${m.endText}. ${extra.nextMap} in ${Math.max(0, Math.ceil(m.endT))}` : m.endText)
+          : m.phase === "settle"
+            ? ""
+          : over || m.phase === "bestplay"
+            ? roundName
+            : `${roundName}<span class="${plant}">${plant === "ember" ? "Ember" : "Stone"} plants</span>`,
+  );
+  const { plantHold, cutHold } = m.wire;
+  paintPrompt(prompt, m, plantHold, cutHold);
+  const useFrac = cutHold > 0 ? cutHold / tuning.cut : plantHold / tuning.plant;
+  flag(useBar, "on", useFrac > 0.02);
+  fill(useFill, useFrac);
+
+  const pips = (team: Team) =>
+    `<span class="side ${team}">${m.slots
+      .filter((s) => s.team === team)
+      .sort((a, b) => Number(b.alive) - Number(a.alive))
+      .map((s) => `<i class="${s.kind === "human" && isYou(s.name) ? "you " : ""}${s.alive ? "" : "down"}"></i>`)
+      .join("")}</span>`;
+  html(rosterEl, pips("ember") + pips("stone"));
+
+  const note = m.phase === "bestplay" ? "" : m.lastJoin;
+  const now = performance.now();
+  if (note !== joinShown) {
+    joinShown = note;
+    const loud = !!note && !QUIET_JOIN.test(note);
+    joinUntil = loud ? now + 4500 : 0;
+    if (loud) text(joinNote, note);
   }
-  joinNote.textContent =
-    m.phase === "bestplay"
-      ? "Space to skip"
-      : m.lastJoin || "Bots fill empty seats. A join takes a bot’s slot.";
+  flag(joinNote, "on", now < joinUntil);
 }
 
 export function renderScoreboard(
@@ -436,30 +634,18 @@ export function renderScoreboard(
     vs?: (key: string) => { wins: number; losses: number } | null;
   } = {},
 ) {
-  const ember = document.querySelector("#board-ember")!;
-  const stone = document.querySelector("#board-stone")!;
-  const mapEl = document.querySelector("#board-map");
-  const roundEl = document.querySelector("#board-round");
-  const emberScore = document.querySelector("#board-ember-score");
-  const stoneScore = document.querySelector("#board-stone-score");
-  const emberLabel = document.querySelector("#board-ember-label");
-  const stoneLabel = document.querySelector("#board-stone-label");
-  if (mapEl) mapEl.textContent = m.mapTitle || "Wharf";
-  if (roundEl) {
-    roundEl.textContent =
-      m.phase === "matchover"
-        ? m.endText || "Match over"
-        : `Round ${m.round} · First to ${m.firstTo}`;
+  const put = (sel: string, value: string) => {
+    const el = document.querySelector(sel);
+    if (el) text(el, value);
+  };
+  put("#board-map", m.mapTitle || "Wharf");
+  put("#board-round", m.phase === "matchover" ? "Final score" : `Round ${m.round}, first to ${m.firstTo}`);
+  put("#board-ember-score", String(m.emberScore));
+  put("#board-stone-score", String(m.stoneScore));
+  for (const [team, won] of [["ember", m.emberScore], ["stone", m.stoneScore]] as const) {
+    const el = document.querySelector(`#board-${team}-ticks`);
+    if (el) html(el, Array.from({ length: m.firstTo }, (_, i) => `<i${i < won ? ' class="on"' : ""}></i>`).join(""));
   }
-  if (emberScore) emberScore.textContent = String(m.emberScore);
-  if (stoneScore) stoneScore.textContent = String(m.stoneScore);
-  const emberSlots = m.slots.filter((s) => s.team === "ember");
-  const stoneSlots = m.slots.filter((s) => s.team === "stone");
-  const live = (slots: Match["slots"]) => slots.filter((s) => s.alive).length;
-  if (emberLabel) emberLabel.textContent = `Ember · ${live(emberSlots)} live`;
-  if (stoneLabel) stoneLabel.textContent = `Stone · ${live(stoneSlots)} live`;
-  ember.replaceChildren();
-  stone.replaceChildren();
   const rank = (a: Match["slots"][number], b: Match["slots"][number]) => {
     const la = line(a.id);
     const lb = line(b.id);
@@ -467,22 +653,25 @@ export function renderScoreboard(
   };
   const row = (s: Match["slots"][number]) => {
     const l = line(s.id);
-    const el = document.createElement("div");
     const you = s.id === youId;
-    el.className = `board-row${you ? " you" : ""}${s.alive ? "" : " down"}`;
     const ping = pingOf(s.id);
     const tags = `${you ? '<em class="board-you">You</em>' : ""}${s.alive ? "" : '<em class="board-dead">Down</em>'}`;
     const pingCls = ping == null ? "" : ping > 110 ? " ping-bad" : ping > 70 ? " ping-ok" : " ping-good";
     const career = s.playerKey ? extra.board?.get(s.playerKey) : null;
-    const careerBit = career ? `<em class="board-career">${career.kd.toFixed(2)}</em>` : "";
+    const careerBit = career ? `<em class="board-career" title="Career K/D">${career.kd.toFixed(2)}</em>` : "";
     const h2h =
       extra.youKey && s.playerKey && s.playerKey !== extra.youKey ? extra.vs?.(s.playerKey) : null;
-    const h2hBit = h2h ? `<em class="board-h2h">${h2h.wins}–${h2h.losses}</em>` : "";
-    el.innerHTML = `<span class="board-name"><i class="board-pip"></i><span class="board-who">${actorTag(s.name, s.occupant)}</span>${careerBit}${h2hBit}${tags}</span><span>${l.kills}</span><span>${l.assists}</span><span>${l.deaths}</span><span>${kd(l)}</span><span class="board-ping${pingCls}">${ping == null ? "—" : Math.round(ping)}</span>`;
-    return el;
+    const h2hBit = h2h ? `<em class="board-h2h" title="You against them">${h2h.wins}–${h2h.losses}</em>` : "";
+    return `<div class="board-row${you ? " you" : ""}${s.alive ? "" : " down"}"><span class="board-name"><i class="board-pip"></i><span class="board-who">${esc(actorTag(s.name, s.occupant))}</span>${careerBit}${h2hBit}${tags}</span><span>${l.kills}</span><span>${l.assists}</span><span>${l.deaths}</span><span>${kd(l)}</span><span class="board-ping${pingCls}">${ping == null ? "—" : Math.round(ping)}</span></div>`;
   };
-  for (const s of emberSlots.sort(rank)) ember.append(row(s));
-  for (const s of stoneSlots.sort(rank)) stone.append(row(s));
+  for (const team of ["ember", "stone"] as const) {
+    const slots = m.slots.filter((s) => s.team === team).sort(rank);
+    const name = team === "ember" ? "Ember" : "Stone";
+    const live = slots.filter((s) => s.alive).length;
+    put(`#board-${team}-label`, m.phase === "matchover" ? name : `${name}, ${live} alive`);
+    const body = document.querySelector(`#board-${team}`);
+    if (body) html(body, slots.map(row).join(""));
+  }
 }
 
 export type PodiumEntry = {
@@ -496,15 +685,21 @@ export type PodiumEntry = {
 };
 
 export function showPodium(m: Match, ranked?: PodiumEntry[], youId?: number) {
-  const root = document.querySelector<HTMLElement>("#podium")!;
+  const root = need("#podium");
   document.body.classList.add("podium");
+  const winner: Team | null = m.emberScore === m.stoneScore ? m.lastWinner : m.emberScore > m.stoneScore ? "ember" : "stone";
+  const title = document.querySelector<HTMLElement>("#podium-title");
+  if (title) {
+    title.textContent = winner ? `${podiumSide(winner)} takes ${m.mapTitle || "Wharf"}` : `${m.mapTitle || "Wharf"} is decided`;
+    title.className = winner ?? "";
+  }
   const kicker = document.querySelector("#podium-kicker");
-  if (kicker) kicker.textContent = `${m.mapTitle || "Wharf"} is decided`;
+  if (kicker) kicker.textContent = "Most kills in the match";
   const list =
     ranked && ranked.length
       ? ranked
       : topThree(m.slots.map((s) => ({ id: s.id, name: s.name, team: s.team, occupant: s.occupant })));
-  const fill = (el: HTMLElement | null, p?: (typeof list)[0], place = "") => {
+  const fillStand = (el: HTMLElement | null, p?: (typeof list)[0], place = "") => {
     if (!el) return;
     const you = p != null && youId != null && p.id === youId;
     el.classList.toggle("you", you);
@@ -518,9 +713,9 @@ export function showPodium(m: Match, ranked?: PodiumEntry[], youId?: number) {
     const tag = el.querySelector(".place");
     if (tag && place) tag.textContent = place;
   };
-  fill(document.querySelector("#pod-1"), list[0], "1");
-  fill(document.querySelector("#pod-2"), list[1], "2");
-  fill(document.querySelector("#pod-3"), list[2], "3");
+  fillStand(document.querySelector("#pod-1"), list[0], "1");
+  fillStand(document.querySelector("#pod-2"), list[1], "2");
+  fillStand(document.querySelector("#pod-3"), list[2], "3");
   return root;
 }
 
@@ -531,39 +726,109 @@ export function hidePodium() {
 export function paintNetMeter(opts: { ping: number; hz: number; kbps: number } | null) {
   const el = document.querySelector<HTMLElement>("#net-meter");
   if (!el) return;
-  if (!opts) {
-    el.hidden = true;
-    return;
-  }
-  el.hidden = false;
+  if (changed(el, "hidden", !opts)) el.hidden = !opts;
+  if (!opts) return;
   const ping = Math.max(0, Math.round(opts.ping));
   const hz = Math.max(0, Math.round(opts.hz));
   const kbps = Math.max(0, Math.round(opts.kbps));
   const tone = ping > 110 || (hz > 0 && hz < 18) ? "bad" : ping > 70 || kbps > 900 ? "ok" : "good";
-  el.dataset.tone = tone;
-  el.textContent = `${ping} ms · ${hz} Hz · ${kbps} kb/s`;
+  if (changed(el, "tone", tone)) el.dataset.tone = tone;
+  text(el, `${ping} ms`);
 }
 
-export function syncKillFeed(items: KillFeedItem[] | undefined, now: number) {
-  if (!killFeedEl) return;
-  const recent = (items ?? []).filter((k) => now - (k.t ?? now) < 6.5).slice(-6);
-  killFeedEl.replaceChildren();
-  for (const k of recent) {
-    const row = document.createElement("div");
-    row.className = "kill-row";
-    const killer = document.createElement("span");
-    killer.className = `who${k.killerTeam ? ` ${k.killerTeam}` : ""}`;
-    killer.textContent = displayName(k.killerName);
-    const way = document.createElement("span");
-    const mark = killWayIcons(k.way, k.head, k.rifle);
-    way.className = `sep way${k.way ? ` ${k.way}` : ""}${k.head ? " head" : ""}`;
-    way.setAttribute("aria-label", mark.label);
-    way.title = mark.label;
-    way.innerHTML = mark.html;
-    const victim = document.createElement("span");
-    victim.className = `who${k.victimTeam ? ` ${k.victimTeam}` : ""}`;
-    victim.textContent = displayName(k.victimName);
-    row.append(killer, way, victim);
-    killFeedEl.append(row);
+const feedKey = (k: KillFeedItem) => `${k.t ?? 0}|${k.killerId}|${k.victimId}`;
+const feedRows = new Map<string, HTMLElement>();
+let feedItems: KillFeedItem[] = [];
+
+function feedRow(k: KillFeedItem, mine: boolean) {
+  const row = document.createElement("div");
+  row.className = `kill-row${mine ? " mine" : ""}`;
+  const who = (name: string, team?: Team) => {
+    const el = document.createElement("span");
+    el.className = `who${team ? ` ${team}` : ""}`;
+    el.textContent = displayName(name);
+    return el;
+  };
+  const way = document.createElement("span");
+  const mark = killWayIcons(k.way, k.head, k.rifle);
+  way.className = `sep way${k.way ? ` ${k.way}` : ""}${k.head ? " head" : ""}`;
+  way.setAttribute("aria-label", mark.label);
+  way.title = mark.label;
+  way.innerHTML = mark.html;
+  row.append(who(k.killerName, k.killerTeam), way, who(k.victimName, k.victimTeam));
+  return row;
+}
+
+/** Pass `youId` when it is known; without it a rise in your kill count picks the row. */
+export function syncKillFeed(items: KillFeedItem[] | undefined, now: number, youId?: number) {
+  feedItems = items ?? [];
+  const recent = feedItems.filter((k) => now - (k.t ?? now) < 6.5).slice(-6);
+  const live = new Set(recent.map(feedKey));
+  for (const [key, el] of feedRows) {
+    if (live.has(key)) continue;
+    el.remove();
+    feedRows.delete(key);
   }
+  for (const k of recent) {
+    const key = feedKey(k);
+    if (feedRows.has(key)) continue;
+    const mine = youId != null ? k.killerId === youId || k.victimId === youId : isYou(k.killerName) || isYou(k.victimName);
+    const row = feedRow(k, mine);
+    feedRows.set(key, row);
+    killFeedEl.append(row);
+    if (youId != null && k.killerId === youId && k.victimId !== youId) showKill(k);
+  }
+  if (killsOwed > 0 && youId == null) settleKills();
+}
+
+const isYou = (name: string) => !!prefs.name && displayName(name) === displayName(prefs.name);
+
+let shownKills = -1;
+let killsOwed = 0;
+let owedUntil = 0;
+let roundKills = 0;
+let roundKillsFor = -1;
+const notedKills = new Set<string>();
+
+function noteKillCount(kills: number) {
+  if (kills > shownKills && shownKills >= 0) {
+    killsOwed = Math.min(5, killsOwed + kills - shownKills);
+    owedUntil = performance.now() + 600;
+    settleKills();
+  }
+  shownKills = kills;
+  if (killsOwed && performance.now() > owedUntil) killsOwed = 0;
+}
+
+function settleKills() {
+  for (let i = feedItems.length - 1; i >= 0 && killsOwed > 0; i--) {
+    const k = feedItems[i]!;
+    if (!isYou(k.killerName) || k.killerId === k.victimId || notedKills.has(feedKey(k))) continue;
+    killsOwed -= 1;
+    showKill(k);
+  }
+}
+
+function killWord(k: KillFeedItem) {
+  if (k.head) return "Headshot";
+  if (k.way === "knife") return "Knife kill";
+  if (k.way === "nade") return "Grenade kill";
+  if (k.way === "noscope") return "From the hip";
+  return "Kill";
+}
+
+function showKill(k: KillFeedItem) {
+  const key = feedKey(k);
+  if (notedKills.has(key)) return;
+  if (notedKills.size > 60) notedKills.clear();
+  notedKills.add(key);
+  const round = lastMatch?.round ?? 0;
+  if (round !== roundKillsFor) {
+    roundKillsFor = round;
+    roundKills = 0;
+  }
+  roundKills += 1;
+  killNote.innerHTML = `<b>${killWord(k)}</b><span class="${k.victimTeam ?? ""}">${esc(displayName(k.victimName))}</span><i class="tally">${"<u></u>".repeat(Math.min(5, roundKills))}</i>`;
+  killNote.classList.toggle("head", !!k.head);
+  replay(killNote);
 }

@@ -4,6 +4,13 @@
 import "./style.css";
 import { supportGlove } from "./rifleModel";
 import * as THREE from "three";
+import { drawStage, frontSlice, fx, initStage, lens, setPlumes, setQuality, tickStage, currentMood } from "./gfx/stage";
+import { finishMap } from "./maps/finish";
+import { Showreel } from "./showreel";
+import "./reel.css";
+import { stopBed, boltWork, explosion, farShot, ownShot, setListener, setMix, snapPast, strike, weatherBed } from "./sound";
+import { tintArms } from "./hands";
+import { nadeGeometry, nadeMesh } from "./nades";
 import { collideXZ, groundHeight, inSite, rayShot, rayWorld, spawnYaw } from "./world";
 import { buildMap, MAPS, LAYOUT_SPECS, compileLayout, specForMap, type MapId } from "./maps";
 import { asLayoutSpec, buildingFloors, buildingHasRoof, buildingInterior, partitionFloors, RAMP_RISE, rampLow, rampRise, type LayoutSpec } from "./maps/layout";
@@ -35,7 +42,6 @@ import {
   billowClouds,
   dropSmoke,
   fullNades,
-  nadeColor,
   NADE_MAX,
   NADE_ORDER,
   nextHeldNade,
@@ -314,6 +320,9 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.98;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.debug.checkShaderErrors = import.meta.env.DEV; // reading compile logs stalls a map change
+initStage(renderer);
+setQuality(prefs.quality);
 
 const scene = new THREE.Scene();
 let mapId: string = "wharf";
@@ -488,6 +497,23 @@ function inServerSession() {
   return document.body.classList.contains("joined") || net.status !== "offline";
 }
 
+/** Nobody has picked a server, a side or an editor: the menus are up. */
+function atHome() {
+  const c = document.body.classList;
+  return !c.contains("started") && !c.contains("joined") && !c.contains("choosing") && !c.contains("spectating") && !studio.on && !locker.on && !c.contains("settings");
+}
+
+function openShowreel() {
+  if (!atHome()) return;
+  sound();
+  showreel.play();
+  startWeather();
+}
+
+function hearing() {
+  return inMatch() || showreel.mode === "reel";
+}
+
 function onJoinScreen() {
   return (
     document.body.classList.contains("choosing") ||
@@ -572,6 +598,14 @@ function joinGame(name?: string) {
   paintJoin();
 }
 
+/** The next living snapshot should turn you toward the map, not the wall behind the dock. */
+let faceMap = false;
+
+function startWeather() {
+  const m = currentMood();
+  weatherBed(sound(), m?.weather === "rain" ? "rain" : m?.weather === "blizzard" ? "night" : m && m.snow > 0 ? "open" : "stone");
+}
+
 function enterPlay() {
   lastBeat = lastBeat || performance.now();
   rifleKind = prefs.loadout.primary;
@@ -579,12 +613,14 @@ function enterPlay() {
   joinReturn = "play";
   joinStep = "team";
   pickedGuns = [];
+  if (!document.body.classList.contains("started")) faceMap = true;
   document.body.classList.add("started", "joined");
   document.body.classList.remove("choosing", "spectating", "paused");
   hideJoinTeam();
   closePause();
+  startWeather();
   camera.near = 0.05;
-  camera.far = 85;
+  camera.far = 420;
   camera.fov = 90;
   camera.updateProjectionMatrix();
   requestAnimationFrame(() => lock());
@@ -598,11 +634,13 @@ function enterSpectate() {
   document.body.classList.remove("choosing", "started", "paused", "playing");
   hideJoinTeam();
   closePause();
-  specFly.x = camera.position.x;
-  specFly.y = camera.position.y;
-  specFly.z = camera.position.z;
-  yaw = camera.rotation.y;
-  pitch = Math.max(-1.4, Math.min(1.4, camera.rotation.x || -0.72));
+  // Start on a rooftop corner looking in, not over the edge of the set.
+  const { minX, maxX, minZ, maxZ } = world.bounds;
+  specFly.x = minX + (maxX - minX) * 0.14;
+  specFly.y = 8.5;
+  specFly.z = minZ + (maxZ - minZ) * 0.16;
+  yaw = Math.atan2(-((minX + maxX) / 2 - specFly.x), -((minZ + maxZ) / 2 - specFly.z));
+  pitch = -0.17;
   camera.near = 0.05;
   camera.far = 400;
   lock();
@@ -1014,6 +1052,7 @@ function fillAdminMaps() {
 }
 
 function paintTeamPick() {
+  queueMicrotask(() => tintArms(teamCloth(slotById(match, playerId)?.team ?? prefs.team ?? "ember")));
   let team: Team = prefs.team ?? "ember";
   if (net.role === "client") {
     const me =
@@ -1174,6 +1213,7 @@ function loadMap(id: string, force = false, spec?: LayoutSpec | null) {
     }
     wipeMapMeshes();
     world = compileLayout(scene, play);
+    finishMap(scene, world, play.theme);
     afterMapLoad();
     if (net.role === "client") {
       for (const b of bots) b.root.visible = false;
@@ -1229,11 +1269,7 @@ function wipeMapMeshes() {
   for (const c of [...scene.children]) {
     if (!keep.has(c)) scene.remove(c);
   }
-  tracers.length = 0;
-  decals.length = 0;
-  sparks.length = 0;
-  for (const b of blasts) scene.remove(b.mesh, b.light);
-  blasts.length = 0;
+  fx.clear();
 }
 
 function afterMapLoad() {
@@ -1566,7 +1602,7 @@ function paintStudio() {
         ? "Paint any shape · click adds a cell · drag adds a rect · erase punches · gold outline in play"
         : studio.tool === "ramp"
           ? "Drag a slope · last corner is the high end · Rise/Low slants the ground · N S E W or Rotate after you grab it"
-        : "Drag the yellow peg to walk there · Middle-drag pans · Shift-click or drag-box to multi-select · Knobs resize · Ctrl+Z undo";
+        : "Drag the amber peg to walk there · Middle-drag pans · Shift-click or drag-box to multi-select · Knobs resize · Ctrl+Z undo";
   }
   const status = document.querySelector("#studio-status");
   const lot = studio.spec.bounds;
@@ -1579,6 +1615,7 @@ function paintStudio() {
 function rebuildStudio() {
   wipeMapMeshes();
   world = compileLayout(scene, studio.spec, { clay: !studio.walk });
+  if (studio.walk) finishMap(scene, world, studio.spec.theme);
   afterMapLoad();
   if (!studio.walk) {
     scene.add(makeStudioGrid(studio.spec.bounds));
@@ -1590,7 +1627,7 @@ function rebuildStudio() {
   if (studio.walk) {
     const { minX, maxX, minZ, maxZ } = studio.spec.bounds;
     camera.near = 0.05;
-    camera.far = Math.max(140, Math.hypot(maxX - minX, maxZ - minZ) * 1.4);
+    camera.far = 420;
     camera.fov = 90;
     camera.updateProjectionMatrix();
   }
@@ -1656,7 +1693,7 @@ function leaveStudio() {
   studioPeg.visible = false;
   document.body.classList.remove("studio", "studio-nav", "studio-walk", "studio-hand", "studio-grab", "studio-pan", "studio-play");
   camera.near = 0.05;
-  camera.far = 85;
+  camera.far = 420;
   camera.fov = 90;
   camera.updateProjectionMatrix();
   loadMap(mapId, true);
@@ -1962,7 +1999,7 @@ function showSettingsSection(section: typeof settingsSection) {
     // Keep settings open; drop the character stage until Model is selected again.
     locker.on = false;
     camera.near = 0.05;
-    camera.far = 85;
+    camera.far = 420;
     camera.fov = 90;
     camera.updateProjectionMatrix();
     if (!studio.on && !inServerSession()) loadMap(mapId, true);
@@ -2001,7 +2038,7 @@ function leaveLocker(reload = true) {
   if (pip) pip.hidden = true;
   paintLocker();
   camera.near = 0.05;
-  camera.far = 85;
+  camera.far = 420;
   camera.fov = 90;
   camera.updateProjectionMatrix();
   if (reload && !studio.on && !inServerSession()) loadMap(mapId, true);
@@ -2319,12 +2356,13 @@ function playStudio() {
   document.body.classList.remove("studio", "studio-nav", "studio-walk", "studio-hand", "studio-grab", "studio-pan", "studio-peg");
   document.body.classList.add("studio-play");
   const { minX, maxX, minZ, maxZ } = spec.bounds;
-  camera.far = Math.max(140, Math.hypot(maxX - minX, maxZ - minZ) * 1.4);
+  camera.far = 420;
   camera.fov = 90;
   camera.updateProjectionMatrix();
   for (const b of [...bots]) despawnBot(scene, bots, b.id);
   wipeMapMeshes();
   world = compileLayout(scene, spec);
+  finishMap(scene, world, spec.theme);
   afterMapLoad();
   match.mapTitle = spec.title;
   bots.push(...createBots(scene, world, match));
@@ -2692,7 +2730,7 @@ paintStatsChrome();
   });
 }
 
-const camera = new THREE.PerspectiveCamera(90, innerWidth / innerHeight, 0.05, 85);
+const camera = new THREE.PerspectiveCamera(90, innerWidth / innerHeight, 0.05, 420);
 camera.rotation.order = "YXZ";
 scene.add(camera);
 
@@ -2703,6 +2741,7 @@ camera.layers.enable(VM_LAYER);
 
 function markViewmodel(obj: THREE.Object3D) {
   obj.traverse((o) => o.layers.set(VM_LAYER));
+  frontSlice(obj);
 }
 
 function lightViewmodels() {
@@ -2797,13 +2836,11 @@ function refreshMeleeView() {
   if (knife.visible) poseKnifeRest(knife);
 }
 
+const NADE_REST = new THREE.Vector3(0.17, -0.13, -0.37);
 const nadeView = new THREE.Group();
-const nadeBody = new THREE.Mesh(
-  new THREE.CylinderGeometry(0.045, 0.05, 0.13, 8),
-  new THREE.MeshStandardMaterial({ color: 0x3a4a32, roughness: 0.55, metalness: 0.2 }),
-);
+const nadeBody = nadeMesh("smoke");
 nadeView.add(nadeBody);
-nadeView.position.set(0.18, -0.2, -0.2);
+nadeView.position.copy(NADE_REST);
 nadeView.visible = false;
 camera.add(nadeView);
 markViewmodel(nadeView);
@@ -2820,6 +2857,8 @@ markViewmodel(leftArm.root);
 const vmKey = new THREE.PointLight(0xf2e8d4, 0.7, 1.35);
 vmKey.position.set(-0.14, 0.09, 0.02);
 vmKey.layers.set(VM_LAYER);
+// Both passes must count the same lights, or scoping in recompiles every world material.
+vmKey.layers.enable(0);
 camera.add(vmKey);
 
 function hideArms() {
@@ -2848,9 +2887,11 @@ function poseHeldHands(
   },
 ) {
   const wrap = opts.aiming && opts.rifleOn && !!hold.adsGrip;
-  support.visible = opts.rifleOn && !opts.aiming && !opts.knifeOn && !opts.nadeOn;
+  support.visible = opts.rifleOn && !(opts.aiming && RIFLES[rifleKind].glass) && !opts.knifeOn && !opts.nadeOn;
   if (support.visible && support.parent !== hold.root) hold.root.add(support);
-  const handsOn = (opts.rifleOn || opts.knifeOn || opts.nadeOn) && (!opts.aiming || wrap);
+  // Aimed, the right hand is under your chin and only comes into view to work the bolt.
+  const bolting = opts.aiming && opts.rifleOn && opts.boltK > 0.06 && opts.boltK < 0.96;
+  const handsOn = (opts.rifleOn || opts.knifeOn || opts.nadeOn) && (!opts.aiming || wrap || bolting);
   arm.root.visible = handsOn;
   leftArm.root.visible = wrap;
   arm.root.scale.setScalar(1);
@@ -2870,8 +2911,13 @@ function poseHeldHands(
     poseArm(arm, nadeWrist(nadeView));
     leftArm.root.visible = false;
   } else if (wrap) {
-    arm.root.visible = false;
     leftArm.root.visible = false;
+    arm.root.visible = bolting;
+    if (bolting) {
+      arm.hand.scale.setScalar(1);
+      arm.sleeve.visible = arm.forearm.visible = true;
+      poseArm(arm, rifleWrist(hold, opts.boltK));
+    }
   } else poseArm(arm, rifleWrist(hold, opts.boltK));
 }
 
@@ -2881,9 +2927,6 @@ scene.add(wirePack);
 
 let seenRound = 1;
 
-const decals: THREE.Mesh[] = [];
-const tracers: { line: THREE.Line; t: number }[] = [];
-const sparks: { mesh: THREE.Mesh; vel: THREE.Vector3; life: number }[] = [];
 
 const keys = new Set<string>();
 let locked = false;
@@ -2919,6 +2962,7 @@ let punchP = 0;
 let punchY = 0;
 let punchR = 0;
 let gunKickZ = 0;
+const gunRest = new THREE.Vector3(0.2, -0.2, -0.4);
 let flashUntil = 0;
 let lastHit = "—";
 let time = 0;
@@ -2981,7 +3025,6 @@ let blastFlash = 0;
 let smokeHeld = false;
 let smokeCharge = 0;
 let botCutting = false;
-const blasts: { mesh: THREE.Mesh; light: THREE.PointLight; t: number }[] = [];
 
 const raycaster = new THREE.Raycaster();
 let audio: AudioContext | null = null;
@@ -3132,10 +3175,12 @@ document.querySelector("#open-settings")!.addEventListener("click", (e) => {
   volEl.addEventListener("input", () => {
     prefs.volume = Number(volEl.value);
     setStepVolume(prefs.volume);
+  setMix(prefs.volume);
     savePrefs();
     paint();
   });
   setStepVolume(prefs.volume);
+  setMix(prefs.volume);
   bindCrosshairSettings(prefs, savePrefs);
   panel.addEventListener("mousedown", (e) => e.stopPropagation());
 }
@@ -3620,7 +3665,7 @@ function isNade(w: string): w is NadeKind {
 }
 
 function paintNadeView(kind: NadeKind = throwHeld ?? nadeKind) {
-  (nadeBody.material as THREE.MeshStandardMaterial).color.set(nadeColor(kind));
+  nadeBody.geometry = nadeGeometry(kind);
 }
 
 function liveThrowK() {
@@ -4036,6 +4081,26 @@ function specMateTeam() {
   return slotById(match, playerId)?.team;
 }
 
+const shoulder = { at: new THREE.Vector3(), id: -1, yaw: 0, pitch: 0, still: 0, x: 0, z: 0 };
+
+/** Watch a teammate from behind the shoulder; move on if they are only holding a corner. */
+function poseShoulderCam(s: SpecT, dt: number) {
+  if (shoulder.id !== s.id) Object.assign(shoulder, { id: s.id, yaw: s.yaw, pitch: s.pitch, still: 0, x: s.x, z: s.z }).at.set(s.x, s.y, s.z);
+  const k = 1 - Math.exp(-dt * 9);
+  shoulder.yaw += Math.atan2(Math.sin(s.yaw - shoulder.yaw), Math.cos(s.yaw - shoulder.yaw)) * k;
+  shoulder.pitch += (s.pitch - shoulder.pitch) * k;
+  if (Math.hypot(s.x - shoulder.x, s.z - shoulder.z) > 0.6) Object.assign(shoulder, { still: 0, x: s.x, z: s.z });
+  else shoulder.still += dt;
+  if (shoulder.still > 6 && s.bot) cycleSpec(1);
+  camera.rotation.order = "YXZ";
+  camera.rotation.set(shoulder.pitch, shoulder.yaw, 0);
+  const head = shoulder.at.lerp(new THREE.Vector3(s.x, s.y, s.z), 1 - Math.exp(-dt * 14)).clone();
+  const off = new THREE.Vector3(0.62, 0.14, 1.7).applyEuler(camera.rotation);
+  const len = off.length();
+  const wall = rayShot(head, off.normalize(), len + 0.25, world.colliders);
+  camera.position.copy(head).addScaledVector(off, Math.max(0.2, Math.min(len, (wall?.dist ?? 99) - 0.25)));
+}
+
 function toggleFreeLook() {
   freeLook = !freeLook;
   if (!freeLook) return;
@@ -4100,6 +4165,27 @@ function hideLiveSpecSubject(id: number | null) {
     r.root.visible = r.alive && !hide;
     setPawnHeldVisible(r.root, !hide);
   }
+}
+
+/**
+ * A soldier standing in the camera fills it with the inside of a coat. Leave them out of
+ * this one frame. In live play that only covers your own side: an enemy is always drawn.
+ */
+function clearLens() {
+  const out: THREE.Object3D[] = [];
+  if (showreel.mode === "title" || !inMatch() && showreel.mode === "off") return out;
+  const film = viewingTape() || showreel.mode === "reel" || !alive;
+  const mine = slotById(match, playerId)?.team;
+  const eye = camera.position;
+  for (const g of [...clientPawns.values(), ...bots.map((b) => b.root), ...[...remotes.values()].map((r) => r.root), ghost, ...showreel.cast()]) {
+    if (!g.visible || g.userData.stance === "down" || g.userData.stance === "prone") continue;
+    if (!film && g.userData.team !== mine) continue;
+    if (eye.y < g.position.y || eye.y > g.position.y + 2.4) continue;
+    if (Math.hypot(g.position.x - eye.x, g.position.z - eye.z) > (film ? 0.8 : 1)) continue;
+    g.visible = false;
+    out.push(g);
+  }
+  return out;
 }
 
 function hideMatchPawns() {
@@ -4361,7 +4447,6 @@ function tryFire() {
     punchR += (Math.random() - 0.5) * 0.32 * rec;
     gunKickZ = 0.055 * rec;
     fov += ads ? 0.2 : 2.4;
-    bang(76, 0.13, 0.11);
   } else {
     const adsMul = ads ? 0.55 : 1;
     pitch -= 0.016 * adsMul * rec;
@@ -4371,7 +4456,6 @@ function tryFire() {
     punchR += (Math.random() - 0.5) * 0.8 * rec;
     gunKickZ = 0.08 * rec;
     fov += ads ? 1.2 : 2.4;
-    bang(110, 0.09, 0.08);
   }
   boltDur = RIFLES[rifleKind].cycle;
   boltT = boltDur;
@@ -4387,6 +4471,16 @@ function tryFire() {
   spreadDir(dir);
   const muzzle = new THREE.Vector3();
   flash.getWorldPosition(muzzle);
+  lens.kick = Math.max(lens.kick, 0.55);
+  fx.muzzle(muzzle, dir, true);
+  if (inMatch()) {
+    ownShot(sound(), rifleKind === "mosin" || rifleKind === "karscope");
+    if (mag > 0) boltWork(sound(), boltDur);
+  }
+  const shotRight = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+  const port = origin.clone().addScaledVector(dir, 0.36).addScaledVector(shotRight, ads ? 0.06 : 0.17);
+  port.y -= 0.12;
+  if (mag > 0) window.setTimeout(() => fx.casing(port, shotRight, py), boltDur * 400);
 
   const worldHit = rayShot(origin, dir, 120, world.colliders);
   const floorHit = rayWorld(origin, dir, 120, world.colliders);
@@ -4613,7 +4707,7 @@ function startKillCam(victimId: number) {
   document.body.classList.add("dead", "killcam");
   showDeath({
     killer: killedBy || "a rifleman",
-    place: calloutAt(px, pz, py),
+    place: alive ? calloutAt(px, pz, py) : calloutAt(camera.position.x, camera.position.z, Math.max(0, camera.position.y - 1.6)),
     spawnName: "next round",
     remain: -1,
     killcam: true,
@@ -4925,8 +5019,8 @@ function applyReelHands(cam: Pose) {
   hold.root.updateMatrixWorld(true);
   if (throwing) poseThrow(nadeView, cam.throw ?? 0, !!cam.throwDrop);
   else if (nadeOn && !bashing) {
-    nadeView.rotation.set(0, 0, 0);
-    nadeView.position.set(0.18, -0.2, -0.2);
+    nadeView.rotation.set(0.1, 0.35, -0.12);
+    nadeView.position.copy(NADE_REST);
     nadeView.visible = true;
   }
   hideRifleFlash();
@@ -4945,60 +5039,43 @@ function applyReelHands(cam: Pose) {
 }
 
 function tracer(from: THREE.Vector3, to: THREE.Vector3) {
-  const geo = new THREE.BufferGeometry().setFromPoints([from, to]);
-  const line = new THREE.Line(
-    geo,
-    new THREE.LineBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.85 }),
-  );
-  scene.add(line);
-  tracers.push({ line, t: 0.07 });
+  fx.tracer(from, to);
 }
 
 function impact(point: THREE.Vector3, normal: THREE.Vector3, flesh: boolean, head: boolean) {
-  const col = flesh ? (head ? 0xb01c16 : 0x7a1410) : 0x1a1814;
-  const m = new THREE.Mesh(
-    new THREE.CircleGeometry(flesh ? 0.07 : 0.05, 8),
-    new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide }),
-  );
-  m.position.copy(point).addScaledVector(normal, 0.02);
-  m.lookAt(point.clone().add(normal));
-  scene.add(m);
-  decals.push(m);
-  if (decals.length > 60) {
-    const old = decals.shift()!;
-    scene.remove(old);
-    old.geometry.dispose();
+  fx.impact(point, normal, flesh, head);
+  if (audio && hearing() && !flesh) strike(audio, point.x, point.z);
+}
+
+function sound() {
+  audio ??= new AudioContext();
+  if (audio.state === "suspended") void audio.resume();
+  return audio;
+}
+
+/** Someone else's rifle: flash, tracer, wall strike, report, and the snap if it was close. */
+function seeShot(from: THREE.Vector3, to: THREE.Vector3, flesh: boolean, hush = false) {
+  const dir = to.clone().sub(from);
+  const len = dir.length();
+  if (len < 0.1) return;
+  dir.multiplyScalar(1 / len);
+  const muzzle = from.clone().addScaledVector(dir, 0.75);
+  muzzle.y -= 0.1;
+  fx.muzzle(muzzle, dir, false);
+  fx.tracer(muzzle, to);
+  if (!flesh) {
+    const hit = rayShot(from, dir, len + 0.5, world.colliders);
+    if (hit) impact(hit.point, hit.normal, false, false);
   }
-  const sparkCol = flesh ? 0x8a1a12 : 0xffb24a;
-  for (let i = 0; i < (flesh ? 6 : 5); i++) {
-    const s = new THREE.Mesh(
-      new THREE.BoxGeometry(0.03, 0.03, 0.03),
-      new THREE.MeshBasicMaterial({ color: sparkCol }),
-    );
-    s.position.copy(point);
-    scene.add(s);
-    const vel = normal
-      .clone()
-      .add(new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.6, Math.random() - 0.5))
-      .multiplyScalar(4 + Math.random() * 4);
-    sparks.push({ mesh: s, vel, life: 0.22 + Math.random() * 0.12 });
-  }
-  if (flesh && !head) {
-    for (let i = 0; i < 8; i++) {
-      const s = new THREE.Mesh(
-        new THREE.SphereGeometry(0.018, 5, 4),
-        new THREE.MeshBasicMaterial({ color: 0x7a1410 }),
-      );
-      s.position.copy(point);
-      scene.add(s);
-      const vel = new THREE.Vector3(
-        (Math.random() - 0.5) * 0.35,
-        -0.4 - Math.random() * 0.9,
-        (Math.random() - 0.5) * 0.35,
-      );
-      sparks.push({ mesh: s, vel, life: 0.7 + Math.random() * 0.7 });
-    }
-  }
+  if (hush || !hearing()) return;
+  const ctx = sound();
+  farShot(ctx, from.x, from.z);
+  const eye = camera.getWorldPosition(new THREE.Vector3());
+  const along = eye.clone().sub(from).dot(dir);
+  if (along < 4 || along > len + 2) return;
+  const gap = from.clone().addScaledVector(dir, along).sub(eye);
+  const miss = gap.length();
+  if (miss < 2.6) snapPast(ctx, THREE.MathUtils.clamp((gap.x * Math.cos(yaw) - gap.z * Math.sin(yaw)) / 2, -1, 1), 1 - miss / 3);
 }
 
 function hurtPlayer(amount: number, source: string, killerId?: number, force = false) {
@@ -5115,7 +5192,8 @@ function botShoot(from: THREE.Vector3, dir: THREE.Vector3, target: { id: number;
   if (isCow(shooterId)) return;
   interruptPlant(match, shooterId);
   const worldHit = rayShot(from, dir, 80, world.colliders);
-  bang(150, 0.06, 0.035);
+  if (inMatch()) farShot(sound(), from.x, from.z);
+  fx.muzzle(from.clone().addScaledVector(dir, 0.7), dir, false);
   const shooter = nearestBot(from);
   const where = calloutAt(from.x, from.z);
   const name = shooter ? `${slotById(match, shooter.id)?.name ?? "Rifle"} · ${where}` : `Rifle · ${where}`;
@@ -5138,21 +5216,12 @@ function botShoot(from: THREE.Vector3, dir: THREE.Vector3, target: { id: number;
   }
 }
 
-function playBlast(x: number, y: number, z: number) {
-  bang(36, 0.7, 0.28);
-  bang(90, 0.22, 0.16);
-  blastFlash = 1;
-  const mesh = new THREE.Mesh(
-    new THREE.SphereGeometry(1.4, 22, 16),
-    new THREE.MeshBasicMaterial({ color: 0xffc060, transparent: true, opacity: 0.95, depthTest: false }),
-  );
-  mesh.position.set(x, y + 0.55, z);
-  mesh.renderOrder = 8;
-  scene.add(mesh);
-  const light = new THREE.PointLight(0xff7818, 72, 36);
-  light.position.set(x, y + 1.1, z);
-  scene.add(light);
-  blasts.push({ mesh, light, t: 1.45 });
+function playBlast(x: number, y: number, z: number, big = false) {
+  const d = Math.hypot(x - camera.position.x, y - camera.position.y, z - camera.position.z);
+  if (hearing()) explosion(sound(), x, z, big);
+  blastFlash = Math.max(blastFlash, (big ? 1 : 0.55) * Math.max(0, 1 - d / (big ? 40 : 14)));
+  lens.kick = Math.max(lens.kick, big ? 1.6 : Math.max(0, 1 - d / 20));
+  fx.blast(new THREE.Vector3(x, y, z), big, d);
 }
 
 function nadeLos(x: number, y: number, z: number) {
@@ -5190,6 +5259,7 @@ function applyNadePop(pop: NadePop, fxOnly = false) {
   }
   if (pop.kind === "flash") {
     bang(880, 0.08, 0.12);
+    fx.pop(pos, "flash");
     if (!alive) return;
     const look = new THREE.Vector3();
     camera.getWorldDirection(look);
@@ -5204,6 +5274,7 @@ function applyNadePop(pop: NadePop, fxOnly = false) {
   }
   if (pop.kind === "stun") {
     bang(180, 0.18, 0.1);
+    fx.pop(pos, "stun");
     if (alive) {
       const dist = Math.hypot(px - pop.x, py - pop.y, pz - pop.z);
       const hold = dist > STUN_R || !nadeLos(pop.x, pop.y, pop.z) ? 0 : stunDuration(dist);
@@ -5235,7 +5306,7 @@ function roundSting(win: boolean) {
 }
 
 function detonateWire(x: number, y: number, z: number) {
-  playBlast(x, y, z);
+  playBlast(x, y, z, true);
   const plant = plantingTeam(match);
   const you = slotById(match, playerId);
   if (you && you.team !== plant && alive) {
@@ -5280,7 +5351,8 @@ function remoteFire(r: Remote): boolean {
     -Math.cos(r.yaw) * Math.cos(r.pitch),
   ).normalize();
   const worldHit = rayShot(origin, dir, 120, world.colliders);
-  bang(110, 0.07, 0.05);
+  if (inMatch()) farShot(sound(), origin.x, origin.z);
+  fx.muzzle(origin.clone().addScaledVector(dir, 0.7), dir, false);
   const extra: LiveBody[] = [
     {
       id: actorId(),
@@ -5312,6 +5384,49 @@ function nearestBot(from: THREE.Vector3): Bot | undefined {
   }
   return found;
 }
+
+/** Aimed, the open bolt would be in your eye: the rifle comes off the cheek, out and down, and back. */
+function dipForBolt(g: THREE.Object3D, k: number) {
+  if (k <= 0 || k >= 1) return;
+  const w = THREE.MathUtils.smoothstep(k, 0.02, 0.2) * (1 - THREE.MathUtils.smoothstep(k, 0.78, 0.98));
+  g.position.x += w * 0.035;
+  g.position.y -= w * 0.075;
+  g.position.z -= w * 0.15;
+  g.rotation.x += w * 0.1;
+  g.rotation.y += w * 0.1;
+  g.rotation.z -= w * 0.12;
+}
+
+/** First-person rifle for the reel, driven by the bot whose eyes we borrow. */
+const reelHold = new THREE.Vector3(0.2, -0.2, -0.4);
+
+function poseReelRifle(pov: { aim: boolean; since: number }, dt: number) {
+  const hold = rifles.kar;
+  showRifle("kar", true);
+  reelHold.lerp(pov.aim ? hold.adsPos : hold.hipPos, Math.min(1, dt * 12));
+  hold.root.position.copy(reelHold);
+  const kick = Math.max(0, 1 - pov.since / 0.22);
+  hold.root.position.z += kick * 0.02;
+  hold.root.rotation.set((pov.aim ? 0 : 0.1) + kick * 0.05, pov.aim ? 0 : 0.22, pov.aim ? 0 : 0.06);
+  hold.flash.visible = pov.since < 0.04;
+  const boltK = THREE.MathUtils.clamp((pov.since - 0.2) / 1.05, 0, 1) % 1;
+  if (pov.aim) dipForBolt(hold.root, boltK);
+  poseBolt(hold, boltK);
+  hold.root.updateMatrixWorld(true);
+  poseHeldHands(hold, { aiming: pov.aim, rifleOn: true, boltK, knifeOn: false, nadeOn: false, bash: 0 });
+}
+
+const showreel = new Showreel({
+  scene,
+  camera,
+  world: () => world,
+  mapId: () => (customSpec ? "" : mapId),
+  loadMap: (id) => loadMap(id, true),
+  shot: (from, to, flesh, hush) => seeShot(from, to, flesh, hush),
+  blast: (x, y, z) => playBlast(x, y, z, true),
+  smoke: (at) => dropSmoke(scene, at),
+  onEnd: () => stopBed(),
+});
 
 let last = performance.now();
 function frame(now: number) {
@@ -5624,7 +5739,7 @@ function frame(now: number) {
   }
 
   if (inMatch() && match.phase === "settle" && seenPhase !== "settle") {
-    if (isClient && match.endText === "The Bomb ran out") playBlast(match.wire.x, match.wire.y, match.wire.z);
+    if (isClient && match.endText === "The Bomb ran out") playBlast(match.wire.x, match.wire.y, match.wire.z, true);
     const you = slotById(match, playerId);
     const win = !!you && match.lastWinner === you.team;
     setRoundResult(win ? "Round Victory!" : "Round Loss!", win);
@@ -5783,6 +5898,10 @@ function frame(now: number) {
     if (snapSeq !== appliedSeq) {
       ingestFeed(lastSnap.feed);
       for (const pop of lastSnap.pops ?? []) applyNadePop(pop, true);
+      for (const s of lastSnap.shots ?? []) {
+        if (s.id === me?.id) continue;
+        seeShot(new THREE.Vector3(s.x, s.y, s.z), new THREE.Vector3(s.tx, s.ty, s.tz), s.flesh);
+      }
       for (const id of lastSnap.headPops ?? []) {
         const g = clientPawns.get(id);
         if (g && popPawnHead(g, scene)) {
@@ -5807,6 +5926,13 @@ function frame(now: number) {
           lastDamage = `−${Math.round(hp - me.hp)}`;
           hurtEl.style.opacity = "0.55";
           bang(70, 0.08, 0.05);
+        }
+        if (!alive && me.alive && match.round === seenRound) {
+          // Someone else's rifle: full, and pointing where they were looking.
+          mag = magCap();
+          reloading = 0;
+          yaw = me.yaw;
+          pitch = 0;
         }
         if (alive && !me.alive) {
           const kill = [...lastSnap.feed].reverse().find((k) => k.victimId === me.id);
@@ -5853,12 +5979,24 @@ function frame(now: number) {
   }
   if (isClient && lastSnap && match.round !== seenRound) {
     seenRound = match.round;
+    faceMap = true;
+    mag = magCap();
+    reloading = 0;
     nadeBag = { ...NADE_MAX };
     nadeKind = "smoke";
     throwT = 0;
     throwHeld = null;
     predHist.length = 0;
     paintNadeView();
+  }
+
+  if (isClient && faceMap && alive && inMatch() && lastSnap) {
+    const me = lastSnap.pawns.find((p) => (p.netId ?? 0) === net.peerId);
+    if (me?.alive) {
+      faceMap = false;
+      yaw = spawnYaw(new THREE.Vector3(me.x, me.y, me.z), world);
+      pitch = 0;
+    }
   }
 
   const joinMenu =
@@ -5905,22 +6043,21 @@ function frame(now: number) {
   blastFlash += (0 - blastFlash) * Math.min(1, dt * 1.7);
   blastEl.style.opacity = String(blastFlash);
 
-  for (let i = blasts.length - 1; i >= 0; i--) {
-    const b = blasts[i]!;
-    b.t -= dt;
-    const k = 1 - Math.max(0, b.t) / 1.45;
-    b.mesh.scale.setScalar(0.8 + k * 16);
-    (b.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.95 * (1 - k));
-    b.light.intensity = 72 * (1 - k);
-    if (b.t <= 0) {
-      scene.remove(b.mesh, b.light);
-      b.mesh.geometry.dispose();
-      (b.mesh.material as THREE.Material).dispose();
-      blasts.splice(i, 1);
-    }
-  }
-
-  if (onJoinScreen()) {
+  if (!atHome()) showreel.stop();
+  else if (showreel.mode === "off") showreel.title();
+  if (showreel.mode !== "off") {
+    for (const b of bots) b.root.visible = false;
+    wirePack.visible = false;
+    showreel.tick(dt);
+    showRifle(rifleKind, false);
+    if (showreel.pov) poseReelRifle(showreel.pov, dt);
+    setKarGlass(rifleKind, false, 0);
+    knife.visible = false;
+    nadeView.visible = false;
+    if (!showreel.pov) arm.root.visible = false;
+    setSpec(null);
+    ghost.visible = false;
+  } else if (onJoinScreen()) {
     applyMatchOverviewCam(dt);
     showRifle(rifleKind, false);
     setKarGlass(rifleKind, false, 0);
@@ -5981,11 +6118,7 @@ function frame(now: number) {
         hideLiveSpecSubject(null);
         setSpec("Free look · LMB spectate · E take over a bot");
       } else if (spec) {
-        camera.position.set(spec.x, spec.y, spec.z);
-        camera.rotation.order = "YXZ";
-        camera.rotation.y = spec.yaw;
-        camera.rotation.x = spec.pitch;
-        camera.rotation.z = 0;
+        poseShoulderCam(spec, dt);
         fov += (90 - fov) * Math.min(1, dt * 10);
         camera.fov = fov;
         camera.updateProjectionMatrix();
@@ -5994,7 +6127,7 @@ function frame(now: number) {
         knife.visible = false;
         nadeView.visible = false;
         hideArms();
-        hideLiveSpecSubject(spec.id);
+        hideLiveSpecSubject(null);
         const mate = spec.team === specMateTeam();
         setSpec(
           `${spec.name}${spec.bot && mate ? " · E take over" : spec.bot ? " · bot" : " · human"} · LMB next · RMB free look`,
@@ -6029,18 +6162,22 @@ function frame(now: number) {
           poseThrow(nadeView, throwK, throwDrop);
         }
         else if (isNade(weapon)) {
-          nadeView.rotation.x = Math.sin(time * 3) * 0.04;
-          nadeView.position.set(0.18, -0.2, -0.2 - smokeCharge * 0.18);
+          nadeView.rotation.set(0.1 + Math.sin(time * 1.7) * 0.03 + smokeCharge * 0.3, 0.35, -0.12);
+          nadeView.position.copy(NADE_REST);
+          nadeView.position.y += Math.sin(time * 2.1) * 0.003 + smokeCharge * 0.07;
+          nadeView.position.z += smokeCharge * 0.1;
         }
         const hold = liveRifle();
         const rest = (ads ? hold.adsPos : hold.hipPos).clone();
         const wrap = aiming && !!hold.adsGrip;
         const g = hold.root;
-        g.position.lerp(rest, Math.min(1, dt * 14));
-        g.position.z += gunKickZ;
+        g.position.copy(gunRest.lerp(rest, Math.min(1, dt * 14)));
+        // Aimed, the bolt sits at your cheek: cap the travel or recoil drives it through the lens.
+        gunRest.z = g.position.z = Math.min(g.position.z + gunKickZ, rest.z + (ads ? 0.028 : 0.12));
         g.rotation.x = wrap && hold.adsPitch != null ? hold.adsPitch : (ads ? 0 : 0.1) - punchP * (wrap ? 0 : 0.04);
         g.rotation.y = ads ? 0 : 0.22;
         g.rotation.z = (ads ? 0 : 0.06) + punchY * (wrap ? 0 : 0.05);
+        if (aiming) dipForBolt(g, boltK);
         poseAdsMask(hold, wrap);
         const reloadK = reloading > 0 ? 1 - reloading / RELOAD : 0;
         if (reloading > 0 && weapon === "rifle") {
@@ -6101,28 +6238,6 @@ function frame(now: number) {
   if (flashVeil) flashVeil.style.opacity = String(flashT > 0 ? Math.min(1, flashT * 0.85) : 0);
   if (stunVeil) stunVeil.style.opacity = String(stunT > 0 ? Math.min(0.7, stunT * 0.28) : 0);
 
-  for (let i = tracers.length - 1; i >= 0; i--) {
-    tracers[i].t -= dt;
-    const mat = tracers[i].line.material as THREE.LineBasicMaterial;
-    mat.opacity = Math.max(0, tracers[i].t / 0.07);
-    if (tracers[i].t <= 0) {
-      scene.remove(tracers[i].line);
-      tracers[i].line.geometry.dispose();
-      tracers.splice(i, 1);
-    }
-  }
-  for (let i = sparks.length - 1; i >= 0; i--) {
-    const s = sparks[i];
-    s.life -= dt;
-    s.vel.y -= 12 * dt;
-    s.mesh.position.addScaledVector(s.vel, dt);
-    s.mesh.scale.setScalar(Math.max(0.01, s.life * 4));
-    if (s.life <= 0) {
-      scene.remove(s.mesh);
-      sparks.splice(i, 1);
-    }
-  }
-
   const hm = Number(hitmark.style.opacity || "0");
   if (hm > 0) hitmark.style.opacity = String(Math.max(0, hm - dt * 4));
   const hurt = Number(hurtEl.style.opacity || "0");
@@ -6155,7 +6270,7 @@ function frame(now: number) {
   updateMatchHud(match, prompt, {
     nextMap: nextId ? MAPS.find((m) => m.id === nextId)?.title ?? nextId : undefined,
   });
-  syncKillFeed(lastSnap?.feed, lastSnap?.time ?? time);
+  syncKillFeed(lastSnap?.feed, lastSnap?.time ?? time, possessId ?? playerId);
   const holdBoard = holdScoreboard(keys, {
     started: document.body.classList.contains("started"),
     studio: studio.on,
@@ -6655,27 +6770,47 @@ function frame(now: number) {
     renderer.toneMappingExposure = prevExposure;
   } else {
     const glassVm = RIFLES[rifleKind].glass && rifles[rifleKind].root.visible && (watching ? lastReelAds : ads);
-    if (glassVm) {
-      const savedFov = camera.fov;
-      const savedNear = camera.near;
+    setPlumes(watching ? viewFx.clouds : isClient ? lastSnap?.clouds ?? [] : activeClouds());
+    if (showreel.mode === "off") lens.dim = 0;
+    lens.hurt = alive && inMatch() ? Math.max(0, 1 - hp / 55) * 0.8 : 0;
+    lens.focus += ((ads && !watching ? 1 : 0) - lens.focus) * Math.min(1, dt * 9);
+    if (fx.shake > 0) {
+      const k = fx.shake * fx.shake * 0.05;
+      camera.rotation.x += Math.sin(time * 71) * k;
+      camera.rotation.y += Math.sin(time * 57 + 2) * k;
+      camera.rotation.z += Math.sin(time * 49 + 4) * k;
+    }
+    if (devCam.on) {
+      camera.position.set(...devCam.at);
+      camera.lookAt(...devCam.look);
+      camera.fov = devCam.fov;
+      camera.updateProjectionMatrix();
+      showRifle(rifleKind, false);
+      hideArms();
+    }
+    camera.updateMatrixWorld();
+    setListener({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw });
+    tickStage(dt, camera);
+    const tucked = clearLens();
+    if (studio.on && !studio.walk) renderer.render(scene, camera);
+    else if (glassVm) {
       camera.layers.set(0);
-      renderer.render(scene, camera);
-      camera.fov = VM_FOV;
-      camera.near = VM_NEAR;
-      camera.updateProjectionMatrix();
-      camera.layers.set(VM_LAYER);
-      renderer.autoClear = false;
-      renderer.clearDepth();
-      renderer.render(scene, camera);
-      renderer.autoClear = true;
-      camera.fov = savedFov;
-      camera.near = savedNear;
-      camera.updateProjectionMatrix();
+      drawStage(scene, camera, () => {
+        const savedFov = camera.fov;
+        const savedNear = camera.near;
+        camera.fov = VM_FOV;
+        camera.near = VM_NEAR;
+        camera.updateProjectionMatrix();
+        camera.layers.set(VM_LAYER);
+        renderer.render(scene, camera);
+        camera.fov = savedFov;
+        camera.near = savedNear;
+        camera.updateProjectionMatrix();
+      });
       camera.layers.enable(0);
       camera.layers.enable(VM_LAYER);
-    } else {
-      renderer.render(scene, camera);
-    }
+    } else drawStage(scene, camera);
+    for (const root of tucked) root.visible = true;
     if (onJoinScreen()) {
       tickGunPreview(dt);
       renderGunPreview();
@@ -6684,3 +6819,24 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+document.querySelector("#home-reel")?.addEventListener("click", openShowreel);
+if (new URLSearchParams(location.search).has("reel")) window.setTimeout(openShowreel, 400);
+
+const qualityPick = document.querySelector<HTMLSelectElement>("#set-quality");
+if (qualityPick) {
+  qualityPick.value = prefs.quality;
+  qualityPick.addEventListener("change", () => {
+    prefs.quality = qualityPick.value as typeof prefs.quality;
+    savePrefs();
+    setQuality(prefs.quality);
+    renderer.setSize(innerWidth, innerHeight);
+  });
+}
+
+// Dev console and screenshot hook. Stripped from production builds.
+export const devCam: { on: boolean; at: [number, number, number]; look: [number, number, number]; fov: number } = { on: false, at: [0, 2, 0], look: [0, 2, 1], fov: 70 };
+if (import.meta.env.DEV) {
+  Object.assign(window, { __rifles: { scene, camera, renderer, devCam, fx, lens, loadMap, showreel, startReel: openShowreel, setQuality, THREE, get world() { return world; } } });
+}
+
