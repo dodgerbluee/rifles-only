@@ -87,20 +87,40 @@ function around(g: Grid, x: number, z: number) {
   return list;
 }
 
+/** Where your feet end up once you stop: standing in a flight of stairs lifts you onto it. */
+export function settle(colliders: Aabb[], x: number, z: number, fromY: number) {
+  let y = groundHeight(colliders, x, z, R, fromY);
+  for (let i = 0; i < 24; i++) {
+    const up = groundHeight(colliders, x, z, R, y);
+    if (up <= y + 0.01) break;
+    y = up;
+  }
+  return y;
+}
+
+/** Stair treads are too thin to block you, so the hollow under a flight looks open. It is not a place to stand. */
+export function underStairs(colliders: Aabb[], x: number, z: number, y: number) {
+  return colliders.some(
+    (b) => b.walk && !b.ramp && b.max.y > y + 0.53 && b.min.y < y + 1.7 && b.max.y - b.min.y <= 0.4 &&
+      Math.min(b.max.x - b.min.x, b.max.z - b.min.z) < 0.4 &&
+      x + R > b.min.x && x - R < b.max.x && z + R > b.min.z && z - R < b.max.z,
+  );
+}
+
 function spotAt(g: Grid, ix: number, iz: number, fromY: number): Spot | null {
   const { bounds: b } = g;
   const x = b.minX + ix * CELL;
   const z = b.minZ + iz * CELL;
   if (x < b.minX + 0.55 || x > b.maxX - 0.55 || z < b.minZ + 0.55 || z > b.maxZ - 0.55) return null;
   const boxes = around(g, x, z);
-  const y = groundHeight(boxes, x, z, R, fromY);
+  const y = settle(boxes, x, z, fromY);
   const k = key(ix, iz);
   let floors = g.cells.get(k);
   if (!floors) g.cells.set(k, (floors = []));
   const hit = floors.find((s) => Math.abs(s.y - y) < 0.2);
   if (hit) return hit;
   const free = collideXZ(boxes, x, z, R, y + 0.08, y + 1.7);
-  if (Math.hypot(free.x - x, free.z - z) > 0.04) return null;
+  if (Math.hypot(free.x - x, free.z - z) > 0.04 || underStairs(boxes, x, z, y)) return null;
   const wide = collideXZ(boxes, x, z, R + 0.2, y + 0.08, y + 1.7);
   // An open edge beside you: fine to use, better to keep off.
   const edge = [[0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]].some(([dx, dz]) => groundHeight(boxes, x + dx!, z + dz!, 0.05, y) < y - 0.9);
@@ -130,7 +150,7 @@ function hop(g: Grid, a: Spot, bx: number, bz: number) {
     if (y - next > DROP) return null;
     y = next;
   }
-  return y;
+  return settle(boxes, bx, bz, y);
 }
 
 function linksOf(g: Grid, s: Spot) {
