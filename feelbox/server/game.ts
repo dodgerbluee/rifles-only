@@ -11,6 +11,7 @@ import { createWireBuf, packSnap } from "../src/netWire";
 import { createSim } from "../src/sim";
 import { admitPlayer, createAccountBook, defaultAccountPath, defaultDataDir, isPlayerKey } from "./accounts.mjs";
 import { loadServerConfig } from "./config";
+import { PLAYER_HEADER, readPlayer } from "./identity.mjs";
 import { ingestTokenPath, readIngestToken } from "./ingest.mjs";
 
 const HOST = process.env.HOST ?? "0.0.0.0";
@@ -101,7 +102,13 @@ function moderate(event) {
   const slotId = Number(event.slotId);
   const fromSlot = Number.isFinite(slotId) ? peerForSlot(slotId) : null;
   const targetKey = key || fromSlot?.playerKey || "";
-  if (event.kind === "ban" && targetKey) book.ban(targetKey);
+  if (event.kind === "ban" && targetKey) {
+    try {
+      book.ban(targetKey);
+    } catch (err) {
+      console.warn(`[game] the ban lasts only until they join again: ${err instanceof Error ? err.message : err}`);
+    }
+  }
   let dropped = false;
   for (const p of [...peers.values()]) {
     const matchKey = targetKey && p.playerKey === targetKey;
@@ -163,9 +170,15 @@ server.on("upgrade", (req, socket, head) => {
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
 });
 
-wss.on("connection", (ws) => {
+wss.on("connection", (ws, req) => {
   const id = nextId++;
-  const peer = { id, name: `Rifle ${id}`, playerKey: "", ws, helloed: false, lastSeen: Date.now() };
+  // The lobby says who this is. What the browser says about itself is only a name and a look.
+  const note = req.headers[PLAYER_HEADER];
+  const player = readPlayer(note, readIngestToken(DATA_DIR));
+  if (note && !player) {
+    console.warn(`[game] cannot check who the lobby let in: both must use the same INGEST_TOKEN, or the same data folder (${DATA_DIR}), and agree on the time`);
+  }
+  const peer = { id, name: `Rifle ${id}`, playerKey: player?.playerKey ?? "", ws, helloed: false, lastSeen: Date.now() };
   peers.set(id, peer);
 
   const helloTimer = setTimeout(() => {
@@ -185,15 +198,13 @@ wss.on("connection", (ws) => {
 
     if (msg.type === "hello") {
       if (peer.helloed) return;
-      const playerKey = cleanKey(msg.playerKey);
-      const gate = admitPlayer(book, playerKey);
+      const gate = note && !player ? { ok: false, reason: "setup" } : admitPlayer(book, peer.playerKey);
       if (!gate.ok) {
         send(ws, { type: "rejected", reason: gate.reason });
         drop(id, gate.reason);
         return;
       }
       peer.helloed = true;
-      peer.playerKey = playerKey;
       clearTimeout(helloTimer);
       peer.name = cleanName(msg.name, id);
       wireFull = true;
@@ -216,19 +227,14 @@ wss.on("connection", (ws) => {
     }
     if (msg.type === "event") {
       const event = msg.event;
-      if (event?.kind === "kick" || event?.kind === "ban") {
+      if (!event) return;
+      if (event.kind === "kick" || event.kind === "ban") {
         moderate(event);
         return;
       }
-      if (event?.kind === "joinTeam") {
-        const key = cleanKey(event.playerKey) || peer.playerKey;
-        if (key) {
-          peer.playerKey = key;
-          event.playerKey = key;
-        }
-      }
+      if (event.kind === "joinTeam") event.playerKey = peer.playerKey;
       sim.event(id, event);
-      if (event?.kind === "changeMap") {
+      if (event.kind === "changeMap") {
         wireFull = true;
         const map = sim.mapState();
         for (const o of living()) send(o.ws, { type: "map", mapId: map.mapId, spec: map.spec });

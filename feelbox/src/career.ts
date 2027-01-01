@@ -89,7 +89,7 @@ export async function loadCareer(key: string, opts?: { fresh?: boolean }): Promi
   if (!isPlayerKey(key)) return null;
   if (!opts?.fresh && mine && mineKey === key && Date.now() - mineAt < TTL_MS) return mine;
   try {
-    const res = await fetch(`/api/career?key=${encodeURIComponent(key)}`);
+    const res = await fetch("/api/career");
     if (!res.ok) return mine;
     const data = (await res.json()) as CareerView & { ok?: boolean };
     if (!data?.ok) return mine;

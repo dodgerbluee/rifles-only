@@ -16,8 +16,8 @@ warn() { echo "WARNING: $*" >&2; }
 own_files() {
   dir=$1; shift
   if [ -L "$dir" ] || [ ! -d "$dir" ] || [ -e "$dir/PG_VERSION" ]; then return 0; fi
-  for name; do
-    find "$dir" -xdev -mindepth 1 -maxdepth 1 -type f -user 0 -name "$name" \
+  for pattern; do
+    find "$dir" -xdev -mindepth 1 -maxdepth 1 -type f -user 0 -name "$pattern" \
       -exec chown -h "$app_user:$app_user" {} + 2>/dev/null || true
   done
 }
@@ -53,7 +53,7 @@ for dir in "$data" "$accounts_dir" "$career_dir"; do
 done
 own_files "$accounts_dir" "$accounts_name"
 own_files "$career_dir" "$career_name"
-own_files "$data" ingest-token studio-draft.json
+own_files "$data" ingest-token sessions.json studio-draft.json
 own_folder "$data/studio-maps" '*.json'
 # -----------------------------------------
 
@@ -63,7 +63,7 @@ for dir in "$data" "$accounts_dir" "$career_dir"; do
     exec "$@"
   fi
 done
-for file in "$accounts_dir/$accounts_name" "$career_dir/$career_name" "$data/ingest-token" "$data/studio-draft.json"; do
+for file in "$accounts_dir/$accounts_name" "$career_dir/$career_name" "$data/ingest-token" "$data/sessions.json" "$data/studio-draft.json"; do
   if [ -f "$file" ] && ! as_app sh -c '[ -r "$1" ] && : >>"$1"' sh "$file" 2>/dev/null; then
     warn "user $app_user cannot use $file, so this keeps running as root. Give that file to user 10001."
     exec "$@"

@@ -10,5 +10,6 @@ data
 accounts.json
 career.json
 ingest-token
+sessions.json
 studio-draft.json
 studio-maps

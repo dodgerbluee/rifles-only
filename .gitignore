@@ -44,6 +44,7 @@ feelbox/studio-maps/
 feelbox/accounts.json
 feelbox/career.json
 feelbox/ingest-token
+feelbox/sessions.json
 
 # Docker host data (logins, bans, studio maps)
 /data/

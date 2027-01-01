@@ -16,7 +16,7 @@ npm run server       # ROLE=lobby|game via server/start.mjs
 npm run docker       # docker compose up --build
 ```
 
-Dev Vite proxies `/play/ws` → game `:8081/ws` and `/api` → lobby `:8080`.
+Dev Vite proxies `/play/ws` and `/api` → lobby `:8080`, which checks who is signed in and passes the match on to the game at `:8081/ws`. The game takes nobody who comes to it directly.
 
 ## LAN / public
 

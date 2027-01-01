@@ -6,14 +6,10 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
-      "/ws": {
-        target: "ws://127.0.0.1:8081",
-        ws: true,
-      },
+      // Through the lobby, which checks who is signed in.
       "/play/ws": {
-        target: "ws://127.0.0.1:8081",
+        target: "ws://127.0.0.1:8080",
         ws: true,
-        rewrite: () => "/ws",
       },
       "/api": {
         target: "http://127.0.0.1:8080",

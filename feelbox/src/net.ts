@@ -167,7 +167,7 @@ export type KillFeedItem = {
 
 /** Occasional client → host actions (join seat, throw smoke, plant/cut). */
 export type ClientEvent =
-  | { kind: "joinTeam"; team: Team; name: string; skin?: "rifle" | "field" | "unit" | "frame"; look?: string; playerKey?: string }
+  | { kind: "joinTeam"; team: Team; name: string; skin?: "rifle" | "field" | "unit" | "frame"; look?: string }
   | { kind: "spectate" }
   | {
       kind: "throwSmoke";
@@ -281,7 +281,6 @@ export { fetchServers } from "./servers";
 let helloName = "Rifle";
 let helloSkin: "rifle" | "field" | "unit" | "frame" = "rifle";
 let helloLook = packLook(DEFAULT_LOOK);
-let helloKey = "";
 
 export function setNetName(name: string) {
   helloName = name.trim().slice(0, 18) || "Rifle";
@@ -293,10 +292,6 @@ export function setNetSkin(skin: "rifle" | "field" | "unit" | "frame") {
 
 export function setNetLook(look: string) {
   if (typeof look === "string" && look.trim() && look.trim().length <= 64) helloLook = look.trim();
-}
-
-export function setNetPlayerKey(key: string) {
-  helloKey = typeof key === "string" ? key.trim() : "";
 }
 
 export function connectNet(url?: string): NetHandle {
@@ -552,7 +547,7 @@ export function connectNet(url?: string): NetHandle {
     }
     ws.addEventListener("open", () => {
       sendRtt();
-      rawSend({ type: "hello", name: helloName, skin: helloSkin, look: helloLook, playerKey: helloKey });
+      rawSend({ type: "hello", name: helloName, skin: helloSkin, look: helloLook });
     });
     ws.addEventListener("message", onMessage);
     ws.addEventListener("close", () => {

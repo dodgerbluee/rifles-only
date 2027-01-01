@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   applySession,
+  clearAccount,
   cleanName,
   isPlayerKey,
   loadAccount,
@@ -13,6 +14,7 @@ import {
   saveCharacter,
   type KV,
 } from "../src/account.ts";
+import { prefs, savePrefs } from "../src/prefs.ts";
 import {
   admitPlayer,
   createAccountBook,
@@ -170,6 +172,19 @@ try {
   else process.env.DATA_DIR = prevData;
   if (prevAcc == null) delete process.env.ACCOUNTS_PATH;
   else process.env.ACCOUNTS_PATH = prevAcc;
+}
+
+{
+  // Two tabs, and the player signs out in the other one.
+  const shared = memory();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: shared });
+  prefs.playerKey = generatePlayerKey();
+  persistAccount({ playerKey: prefs.playerKey, name: "Reed", look }, shared);
+  savePrefs();
+  check("saving a setting keeps the account", !!loadAccount(shared));
+  clearAccount(shared);
+  savePrefs();
+  check("saving a setting does not sign back in", loadAccount(shared) === null);
 }
 
 if (failed) {

@@ -30,7 +30,7 @@ same HTTP path. Career never rides the snapshot wire.
 ```
 sim (slot id)  --round settle-->  POST /api/career/ingest  -->  lobby career.json
 client Tab     <-- ident K/A/D --  packed snap (this match only)
-client locker  <-- GET /api/career?key=rk_... ------------  lobby
+client locker  <-- GET /api/career (session cookie) ------  lobby
 ```
 
 ## Many game servers
@@ -149,7 +149,7 @@ Forbidden:
 - Disk I/O from `game.ts` / `sim.ts`.
 - Per-shot network, heatmaps, traces, or replay logs for stats.
 - Career blobs on 30 Hz snaps.
-- Piggybacking career on `/api/heartbeat` (2s, public, already unauthenticated).
+- Piggybacking career on `/api/heartbeat` (2s, and only the server list).
 - Client-reported increments (the browser is not the authority).
 
 Ingest body target: a few KB, at most ten humans, once per round (~90s), not
@@ -288,14 +288,14 @@ New module `server/career.mjs`, wired from `server/lobby.mjs`.
 | Method | Path | Who | Purpose |
 | --- | --- | --- | --- |
 | POST | `/api/career/ingest` | game | Apply round/match deltas. Requires the secret in the `x-ingest-token` header, else 401. It is `INGEST_TOKEN` if set (the same on both services); otherwise the lobby makes one in `DATA_DIR/ingest-token` and the game reads it there. |
-| GET | `/api/career?key=rk_…` | client | Full public career for locker / home. Ratios included. `vs` resolved to `{ key, username, kills, deaths, … }` via the account book (no email). |
-| GET | `/api/career/board?keys=rk_a,rk_b` | client | Tiny public snippets for Tab: `{ kills, deaths, kd, roundWinPct, matches }`. Max 16 keys. Cached in the browser ~30s. |
+| GET | `/api/career` | client | The signed-in player's own career for locker / home. 401 without a session. Ratios included. `vs` resolved to `{ key, username, kills, deaths, … }` via the account book (no email). |
+| GET | `/api/career/board?keys=rk_a,rk_b` | client | Tiny snippets for Tab, for signed-in players: `{ kills, deaths, kd, roundWinPct, matches }`. Max 16 keys. Cached in the browser ~30s. |
 
-Do not authenticate GET with anything stronger than “knows the playerKey”.
-That is already how `/api/account?key=` works. Do not return email, hash, or
-ban lists.
+Both GETs need the session cookie. A `playerKey` is a public id that everyone in
+a match sees, so it never counts as proof of anything. Do not return email, hash,
+or ban lists.
 
-Heartbeat stays as it is. Do not expand it.
+Heartbeat carries the same `x-ingest-token`, else 401. Do not expand it.
 
 ## UI
 

@@ -254,11 +254,11 @@ import {
   pressFire,
   releaseFire,
 } from "./fireQueue";
-import { accountKey, accountLook, closeLogin, closeRegister, isRegistered, openLogin, paintIdentity } from "./account";
+import { accountKey, accountLook, closeLogin, closeRegister, endSession, isRegistered, openLogin, paintIdentity } from "./account";
 import { careerBoard, closeStatsPage, loadBoard, loadCareer, openStatsPage, paintStatsChrome, paintStatsPage, statsPageOpen, vsRecord } from "./career";
 import { createGameRenderer } from "./gl";
 import { refreshLobby, setIdentityHandlers, setJoinHandler, startLobby } from "./lobby";
-import { COW_SECS, connectNet, playWsUrl, serverGone, setNetName, setNetSkin, setNetLook, setNetPlayerKey, type NetHandle, type Snapshot } from "./net";
+import { COW_SECS, connectNet, playWsUrl, serverGone, setNetName, setNetSkin, setNetLook, type NetHandle, type Snapshot } from "./net";
 import {
   applyMatchSnap,
   buildSnapshot,
@@ -415,7 +415,6 @@ const match = createMatch();
   setNetName(prefs.name);
   setNetSkin(prefs.skin);
   setNetLook(accountLook() || packLook(prefs.look));
-  setNetPlayerKey(accountKey() || prefs.playerKey);
 }
 const bots = createBots(scene, world, match);
 let playerId = humanSlot(match)?.id ?? 0;
@@ -478,16 +477,22 @@ function bindNet(handle: NetHandle) {
   handle.onRole((role) => {
     if (role === "client") lastBeat = performance.now();
     if (role === "client" && prefs.team && document.body.classList.contains("started")) {
-      handle.sendEvent({ kind: "joinTeam", team: prefs.team, name: prefs.name, skin: prefs.skin, look: accountLook() || packLook(prefs.look), playerKey: accountKey() || prefs.playerKey });
+      handle.sendEvent({ kind: "joinTeam", team: prefs.team, name: prefs.name, skin: prefs.skin, look: accountLook() || packLook(prefs.look) });
     }
     paintJoin();
   });
   handle.onStatus(() => {
+    if (handle.status === "rejected" && handle.rejectReason === "register") endSession();
     paintJoin();
   });
 }
 
 let joiningName = "";
+
+const REJECTED: Record<string, string> = {
+  banned: "You are banned from this server.",
+  setup: "This server is not set up right. Its owner can see why in the log.",
+};
 
 function joinPanel() {
   return document.querySelector<HTMLElement>("#join-team");
@@ -566,7 +571,6 @@ function sendJoinTeam(team: Team) {
       name: prefs.name,
       skin: prefs.skin,
       look: joinLook(),
-      playerKey: accountKey() || prefs.playerKey,
     });
   }
   paintTeamPick();
@@ -774,7 +778,7 @@ function paintJoin() {
       el.classList.add("busy");
       el.hidden = false;
     } else if (net.status === "rejected") {
-      el.textContent = net.rejectReason === "banned" ? "This key is banned." : "Could not join. Register first.";
+      el.textContent = REJECTED[net.rejectReason] ?? "You are signed out. Log in to join.";
       el.hidden = false;
     } else {
       el.textContent = "";
@@ -815,7 +819,7 @@ function paintJoin() {
   setGunPreviewVisible(!!gunStep);
   const ask = document.querySelector<HTMLElement>("#join-team .join-ask");
   if (ask) {
-    ask.textContent = !ready ? "Connecting" : gunStep ? "Select two weapons" : "Pick a side";
+    ask.textContent = net.status === "rejected" ? "Could not join" : !ready ? "Connecting" : gunStep ? "Select two weapons" : "Pick a side";
   }
   if (!list) return;
   for (const row of list.querySelectorAll<HTMLButtonElement>(".server-row")) {
@@ -1322,11 +1326,12 @@ async function refreshLobbyStudioMaps() {
 
 async function postStudioMap(spec: LayoutSpec) {
   try {
-    await fetch("/api/studio-maps", {
+    const res = await fetch("/api/studio-maps", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(spec),
     });
+    if (!res.ok) return;
     if (!lobbyStudioMaps.some((d) => d.id === spec.id)) {
       lobbyStudioMaps = [...lobbyStudioMaps, { id: spec.id, title: spec.title || spec.id }];
       fillAdminMaps();
@@ -2483,7 +2488,6 @@ setIdentityHandlers({
     setNetName(prefs.name);
     setNetSkin(prefs.skin);
     setNetLook(accountLook() || packLook(prefs.look));
-    setNetPlayerKey(accountKey() || prefs.playerKey);
     paintLocker();
     paintStatsChrome();
     if (!accountKey() && statsPageOpen()) closeStatsPage();

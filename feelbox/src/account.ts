@@ -159,7 +159,8 @@ export function syncAccountToPrefs() {
 }
 
 export function persistPrefsAccount() {
-  if (!loadAccount() && !prefs.playerKey) return;
+  // Signed out, perhaps in another tab: saving a setting must not sign back in.
+  if (!loadAccount()) return;
   persistAccount({
     playerKey: prefs.playerKey || accountKey(),
     name: prefs.name,
@@ -168,6 +169,13 @@ export function persistPrefsAccount() {
 }
 
 onPrefsSaved(persistPrefsAccount);
+
+let onSessionEnd = () => {};
+
+/** The server no longer knows us: the sign-in ran out, or was ended elsewhere. */
+export function endSession() {
+  onSessionEnd();
+}
 
 type AuthBody = {
   ok?: boolean;
@@ -206,7 +214,7 @@ async function pushLobby(rec: AccountRecord) {
     await fetch("/api/account", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ playerKey: rec.playerKey, name: rec.name, look: rec.look }),
+      body: JSON.stringify({ name: rec.name, look: rec.look }),
     });
   } catch {
     /* lobby optional */
@@ -305,16 +313,27 @@ export function bindIdentity(opts?: { onChange?: () => void; onRegistered?: () =
     opts?.onChange?.();
   };
 
-  const logout = () => {
+  const forget = () => {
     prefs.playerKey = "";
     clearAccount();
     savePrefs();
     notify();
   };
+  onSessionEnd = forget;
+  // Signed out in another tab.
+  addEventListener("storage", (e) => {
+    if (e.key === ACCOUNT_KEY && !e.newValue && prefs.playerKey) forget();
+  });
 
   document.querySelector("#home-logout")?.addEventListener("click", (e) => {
     e.stopPropagation();
-    logout();
+    void fetch("/api/logout", { method: "POST" })
+      .then((res) => {
+        if (res.ok) forget();
+      })
+      .catch(() => {
+        /* still signed in, so keep showing it */
+      });
   });
   document.querySelector("#home-login")?.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -442,18 +461,23 @@ export function bindIdentity(opts?: { onChange?: () => void; onRegistered?: () =
     const key = rec?.playerKey;
     if (!key) return;
     try {
-      const res = await fetch(`/api/account?key=${encodeURIComponent(key)}`);
-      if (!res.ok) return;
-      const body = (await res.json()) as { name?: string; look?: string; username?: string };
-      if (typeof body.look === "string" && body.look && body.look !== rec.look) {
-        persistAccount({
-          playerKey: key,
-          username: typeof body.username === "string" ? body.username : rec.username,
-          name: typeof body.name === "string" ? body.name : rec.name,
-          look: body.look,
-        });
-        notify();
+      const res = await fetch("/api/account");
+      if (res.status === 401) {
+        forget();
+        return;
       }
+      if (!res.ok) return;
+      const body = (await res.json()) as AuthBody;
+      if (!isPlayerKey(body.playerKey)) return;
+      if (body.playerKey !== key || (body.look && body.look !== rec.look)) {
+        persistAccount({
+          playerKey: body.playerKey,
+          username: body.username ?? rec.username,
+          name: body.name ?? rec.name,
+          look: body.look || rec.look,
+        });
+      }
+      notify();
     } catch {
       /* local cache is enough */
     }
