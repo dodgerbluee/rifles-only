@@ -11,8 +11,8 @@ const FRESH_MS = 60_000;
 
 const sign = (text, secret) => createHmac("sha256", secret).update(`rifles-player:${text}`).digest();
 
-export function writePlayer({ playerKey }, secret, now = Date.now()) {
-  const text = Buffer.from(JSON.stringify({ playerKey, at: now })).toString("base64url");
+export function writePlayer({ playerKey, admin }, secret, now = Date.now()) {
+  const text = Buffer.from(JSON.stringify({ playerKey, admin: admin === true, at: now })).toString("base64url");
   return `${text}.${sign(text, secret).toString("base64url")}`;
 }
 
@@ -26,7 +26,7 @@ export function readPlayer(note, secret, now = Date.now()) {
   try {
     const body = JSON.parse(Buffer.from(text, "base64url").toString("utf8"));
     if (!isPlayerKey(body.playerKey) || !(Math.abs(now - body.at) < FRESH_MS)) return null;
-    return { playerKey: body.playerKey };
+    return { playerKey: body.playerKey, admin: body.admin === true };
   } catch {
     return null;
   }

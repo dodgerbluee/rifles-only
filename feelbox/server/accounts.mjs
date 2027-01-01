@@ -98,6 +98,7 @@ export function publicAccount(rec) {
     name: cleanName(rec.name),
     look: cleanLook(rec.look),
     looks: Array.isArray(rec.looks) ? rec.looks.map(cleanLook).filter(Boolean) : [],
+    admin: rec.admin === true,
   };
 }
 
@@ -130,11 +131,13 @@ function readStore(filePath) {
     const banned = Array.isArray(raw?.banned) ? raw.banned.filter(isPlayerKey) : [];
     return { accounts, banned };
   } catch {
-    return emptyStore();
+    // Not the same as no accounts: saving over it would lose them, and hand the admin role to the next sign-up.
+    return { ...emptyStore(), broken: true };
   }
 }
 
 function writeStore(filePath, data) {
+  if (data.broken) throw new Error(`${filePath} cannot be read, so it is left alone. Repair it or restore a backup.`);
   writeFileWhole(filePath, `${JSON.stringify(data, null, 2)}\n`);
 }
 
@@ -157,7 +160,7 @@ function findByEmail(data, email) {
 }
 
 /**
- * Join needs a well-formed, unbanned key. Credentials live on the lobby;
+ * Join needs a well-formed, unbanned key, which the lobby vouches for. Credentials live on the lobby;
  * lobby and game often do not share a disk, so do not require this book
  * to already contain the key.
  */
@@ -199,6 +202,8 @@ export function createAccountBook(filePath) {
         name: cleanName(input?.name) || username,
         look,
         looks: look ? [look] : [],
+        // Whoever sets the server up signs up first, and runs it.
+        ...(Object.keys(data.accounts).length === 0 ? { admin: true } : {}),
       };
       data.accounts[playerKey] = rec;
       save(data);
@@ -241,6 +246,21 @@ export function createAccountBook(filePath) {
     get(playerKey) {
       if (!isPlayerKey(playerKey)) return null;
       return reload().accounts[playerKey] ?? null;
+    },
+    admins() {
+      return Object.values(reload().accounts).filter((rec) => rec?.admin === true).map((rec) => rec.username || rec.name);
+    },
+    hasAccounts() {
+      return Object.keys(reload().accounts).length > 0;
+    },
+    setAdmin(username, on) {
+      const data = reload();
+      const rec = findByUsername(data, username);
+      if (!rec) return false;
+      if (on) rec.admin = true;
+      else delete rec.admin;
+      save(data);
+      return true;
     },
     saveLook(playerKey, look) {
       return this.register({ playerKey, look, name: this.get(playerKey)?.name });

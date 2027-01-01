@@ -118,6 +118,14 @@ function signedIn(req) {
   return key ? accounts.get(key) : null;
 }
 
+/** Answers for itself and returns null unless an admin is asking. */
+function requireAdmin(req, res) {
+  const rec = signedIn(req);
+  if (rec?.admin === true) return rec;
+  json(res, rec ? 403 : 401, { ok: false, reason: rec ? "admin" : "auth" });
+  return null;
+}
+
 function startSession(req, res, rec) {
   endSession(req);
   res.setHeader("set-cookie", sessionCookie(req, sessions.open(rec.playerKey)));
@@ -245,6 +253,7 @@ const server = http.createServer((req, res) => {
   }
 
   if (url.pathname === "/api/studio-maps" && req.method === "POST") {
+    if (!requireAdmin(req, res)) return;
     const chunks = [];
     let n = 0;
     req.on("data", (c) => {
@@ -285,6 +294,7 @@ const server = http.createServer((req, res) => {
   }
 
   if (url.pathname === "/api/studio-draft" && req.method === "POST") {
+    if (!requireAdmin(req, res)) return;
     const chunks = [];
     let n = 0;
     req.on("data", (c) => {
@@ -657,5 +667,8 @@ server.listen(PORT, HOST, () => {
   const secret = ensureIngestToken(DATA_DIR);
   if (!secret) {
     console.warn(`[lobby] nobody can join: ${ingestTokenPath(DATA_DIR)} cannot be written and INGEST_TOKEN is not set`);
+  }
+  if (accounts.hasAccounts() && !accounts.admins().length) {
+    console.warn("[lobby] no admin yet, so nobody can kick, ban or change the map. Name one: node server/admin.mjs add <username>");
   }
 });

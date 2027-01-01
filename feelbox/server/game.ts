@@ -11,6 +11,7 @@ import { createWireBuf, packSnap } from "../src/netWire";
 import { createSim } from "../src/sim";
 import { admitPlayer, createAccountBook, defaultAccountPath, defaultDataDir, isPlayerKey } from "./accounts.mjs";
 import { loadServerConfig } from "./config";
+import { allowed } from "./events.mjs";
 import { PLAYER_HEADER, readPlayer } from "./identity.mjs";
 import { ingestTokenPath, readIngestToken } from "./ingest.mjs";
 
@@ -170,6 +171,12 @@ server.on("upgrade", (req, socket, head) => {
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
 });
 
+/** Changes to the role count at once where both share the account file; otherwise from the next join. */
+function isAdmin(peer) {
+  const rec = book.get(peer.playerKey);
+  return rec ? rec.admin === true : peer.admin;
+}
+
 wss.on("connection", (ws, req) => {
   const id = nextId++;
   // The lobby says who this is. What the browser says about itself is only a name and a look.
@@ -178,7 +185,7 @@ wss.on("connection", (ws, req) => {
   if (note && !player) {
     console.warn(`[game] cannot check who the lobby let in: both must use the same INGEST_TOKEN, or the same data folder (${DATA_DIR}), and agree on the time`);
   }
-  const peer = { id, name: `Rifle ${id}`, playerKey: player?.playerKey ?? "", ws, helloed: false, lastSeen: Date.now() };
+  const peer = { id, name: `Rifle ${id}`, playerKey: player?.playerKey ?? "", admin: player?.admin === true, ws, helloed: false, lastSeen: Date.now() };
   peers.set(id, peer);
 
   const helloTimer = setTimeout(() => {
@@ -226,13 +233,12 @@ wss.on("connection", (ws, req) => {
       return;
     }
     if (msg.type === "event") {
-      const event = msg.event;
+      const event = allowed(msg.event, { playerKey: peer.playerKey, isAdmin: () => isAdmin(peer) });
       if (!event) return;
       if (event.kind === "kick" || event.kind === "ban") {
         moderate(event);
         return;
       }
-      if (event.kind === "joinTeam") event.playerKey = peer.playerKey;
       sim.event(id, event);
       if (event.kind === "changeMap") {
         wireFull = true;

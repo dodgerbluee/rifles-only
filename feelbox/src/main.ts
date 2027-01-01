@@ -254,7 +254,7 @@ import {
   pressFire,
   releaseFire,
 } from "./fireQueue";
-import { accountKey, accountLook, closeLogin, closeRegister, endSession, isRegistered, openLogin, paintIdentity } from "./account";
+import { accountKey, accountLook, closeLogin, closeRegister, endSession, isAdmin, isRegistered, openLogin, paintIdentity } from "./account";
 import { careerBoard, closeStatsPage, loadBoard, loadCareer, openStatsPage, paintStatsChrome, paintStatsPage, statsPageOpen, vsRecord } from "./career";
 import { createGameRenderer } from "./gl";
 import { refreshLobby, setIdentityHandlers, setJoinHandler, startLobby } from "./lobby";
@@ -1362,6 +1362,10 @@ async function sendStudioToServer() {
     if (status) status.textContent = "join a server, then Server";
     return;
   }
+  if (!isAdmin()) {
+    if (status) status.textContent = "only an admin can change the server's map";
+    return;
+  }
   await postStudioMap(play);
   net.sendEvent({ kind: "changeMap", mapId: play.id, spec: play });
   if (status) status.textContent = `sent ${play.title} to server`;
@@ -2333,7 +2337,9 @@ async function saveStudio() {
     await postDraft(studio.spec);
     status.textContent = "Saved studio-draft.json — ask the agent to finalize";
   } catch {
-    status.textContent = "Downloaded spec · lobby save failed, paste the JSON if needed";
+    status.textContent = isAdmin()
+      ? "Downloaded spec · lobby save failed, paste the JSON if needed"
+      : "Downloaded spec · only an admin can save it on the server";
   }
 }
 

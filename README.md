@@ -60,9 +60,15 @@ The **lobby** serves the page, the accounts and the server list. The **game** pl
 
 ## First-run setup
 
-1. Open `http://<your server>:8080` and press **Play**. Players need an account: **Log in**, then **Create an account**. Passwords are at least 10 characters.
+1. Open `http://<your server>:8080` and create your account first: **Log in**, then **Create an account**. The first account is the admin. Passwords are at least 10 characters. Everyone who plays needs an account.
 2. For play over the internet, put a reverse proxy with HTTPS in front of port 8080 and let it pass WebSockets and the `Host` header. A match opened from any other address than the page's own is refused. Set `TRUSTED_PROXIES` to the proxy's address. Without it, all players behind the proxy share one sign-in limit.
-3. Only let in people you trust. Anyone in a match can use its admin panel, and there are no separate admin accounts.
+3. Only an admin can kick, ban, add bots, change the map or rules (the backquote key or F10 in a match), and save studio maps on the server. To name another admin, or the first one on a server from before there were admins:
+
+   ```sh
+   docker compose exec lobby node server/admin.mjs add <username>
+   ```
+
+   `remove <username>` takes it away, and no arguments lists the admins.
 
 A sign-in ends after 12 hours without use, after 7 days, or with **Log out**.
 
@@ -72,7 +78,7 @@ Ten wrong passwords for one account, or thirty from one address, stop further tr
 
 All state is in the data volume: `accounts.json` (logins and bans), `career.json`, `studio-maps/`, `studio-draft.json`, `sessions.json` (who is signed in) and `ingest-token`. Stop the containers and copy the folder.
 
-To upgrade, run `docker compose pull && docker compose up -d`. Update both containers together. A match in progress starts again. Coming from a version that kept no sign-ins, everyone has to log in once more.
+To upgrade, run `docker compose pull && docker compose up -d`. Update both containers together. A match in progress starts again. Coming from a version without admins, everyone has to log in once more, and you have to name an admin as shown above.
 
 The containers start as root only to take over the files above from older versions, then run as user 10001. Nothing else in the folder changes owner. If that is not possible, they keep running as root and the log says so.
 

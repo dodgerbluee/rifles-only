@@ -170,6 +170,13 @@ export function persistPrefsAccount() {
 
 onPrefsSaved(persistPrefsAccount);
 
+/** Only for what to show. The server decides for itself. */
+let admin = false;
+
+export function isAdmin() {
+  return admin;
+}
+
 let onSessionEnd = () => {};
 
 /** The server no longer knows us: the sign-in ran out, or was ended elsewhere. */
@@ -178,6 +185,7 @@ export function endSession() {
 }
 
 type AuthBody = {
+  admin?: boolean;
   ok?: boolean;
   reason?: string;
   playerKey?: string;
@@ -288,6 +296,7 @@ function takeSession(data: AuthBody): AccountRecord | null {
     looks: data.looks,
   });
   if (!next) return null;
+  admin = data.admin === true;
   prefs.playerKey = next.playerKey;
   prefs.name = next.username || next.name;
   if (next.look) prefs.lookId = next.look;
@@ -314,6 +323,9 @@ export function bindIdentity(opts?: { onChange?: () => void; onRegistered?: () =
   };
 
   const forget = () => {
+    admin = false;
+    document.body.classList.remove("admin");
+    document.querySelector("#admin")?.classList.remove("on");
     prefs.playerKey = "";
     clearAccount();
     savePrefs();
@@ -469,6 +481,7 @@ export function bindIdentity(opts?: { onChange?: () => void; onRegistered?: () =
       if (!res.ok) return;
       const body = (await res.json()) as AuthBody;
       if (!isPlayerKey(body.playerKey)) return;
+      admin = body.admin === true;
       if (body.playerKey !== key || (body.look && body.look !== rec.look)) {
         persistAccount({
           playerKey: body.playerKey,

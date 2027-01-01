@@ -4,6 +4,7 @@ import {
   type Slot,
   type Team,
 } from "./match";
+import { isAdmin } from "./account";
 import { TUNING_FIELDS, tuning } from "./tuning";
 import type { BotSkill } from "./bots";
 import { MESH_STYLES } from "./pawns/ids";
@@ -165,8 +166,10 @@ export function bindAdmin(opts: {
 
   addEventListener("keydown", (e) => {
     if (e.code !== "Backquote" && e.code !== "F10") return;
-    e.preventDefault();
     const open = !document.body.classList.contains("admin");
+    // The server refuses anyone else; this only spares them a panel that does nothing.
+    if (open && !isAdmin()) return;
+    e.preventDefault();
     document.body.classList.toggle("admin", open);
     panel.classList.toggle("on", open);
     if (open) document.exitPointerLock();
