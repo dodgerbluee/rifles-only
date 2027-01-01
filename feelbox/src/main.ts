@@ -11,7 +11,7 @@ import "./reel.css";
 import { stopBed, boltWork, explosion, farShot, ownShot, setListener, setMix, snapPast, strike, weatherBed } from "./sound";
 import { tintArms } from "./hands";
 import { nadeGeometry, nadeMesh } from "./nades";
-import { collideXZ, groundHeight, inSite, rayShot, rayWorld, spawnYaw } from "./world";
+import { collideXZ, groundHeight, inSite, rayShot, rayWorld, spawnYaw, walkMove } from "./world";
 import { buildMap, MAPS, LAYOUT_SPECS, compileLayout, specForMap, type MapId } from "./maps";
 import { asLayoutSpec, buildingFloors, buildingHasRoof, buildingInterior, partitionFloors, RAMP_RISE, rampLow, rampRise, type LayoutSpec } from "./maps/layout";
 import { botTargets, createBots, despawnBot, HEAD_POP_RATE, hurtBot, popHead, popPawnHead, refillBotPawn, resetBots, restoreHead, restorePawnHead, spawnBot, updateBots, updateGore, type Bot } from "./bots";
@@ -5526,6 +5526,7 @@ function frame(now: number) {
   const speed = tuning.walk * stanceMul * (ads ? tuning.adsSlow : 1);
   const gh = groundHeight(world.colliders, px, pz, RADIUS, py);
   grounded = py <= gh + 0.06 && vy <= 0.2;
+  let floor = gh;
 
   if (!studio.on && alive && !froze && locked) {
     const forwardX = -Math.sin(yaw);
@@ -5555,14 +5556,16 @@ function frame(now: number) {
     const len = Math.hypot(wx, wz);
     walking = len > 0 && alive;
     if (len > 0 && alive) {
-      const n = collideXZ(
+      const n = walkMove(
         world.colliders,
-        px + (wx / len) * speed * dt,
-        pz + (wz / len) * speed * dt,
+        { x: px, y: py, z: pz },
+        (wx / len) * speed * dt,
+        (wz / len) * speed * dt,
         RADIUS,
-        py + 0.08,
-        py + height,
+        height,
+        grounded,
       );
+      if (n.y > py) floor = n.y;
       px = n.x;
       pz = n.z;
     }
@@ -5590,7 +5593,7 @@ function frame(now: number) {
     }
     jumpHeld = keys.has("Space");
     if (grounded && vy <= 0) {
-      py = gh;
+      py = floor;
       vy = 0;
     } else {
       vy += -tuning.gravity * dt;
@@ -6497,6 +6500,7 @@ function frame(now: number) {
       const speed = tuning.walk;
       const gh = groundHeight(world.colliders, px, pz, RADIUS, py);
       grounded = py <= gh + 0.06 && vy <= 0.2;
+      let floor = gh;
       const forwardX = -Math.sin(yaw);
       const forwardZ = -Math.cos(yaw);
       const rightX = Math.cos(yaw);
@@ -6521,14 +6525,16 @@ function frame(now: number) {
       }
       const len = Math.hypot(wx, wz);
       if (len > 0) {
-        const n = collideXZ(
+        const n = walkMove(
           world.colliders,
-          px + (wx / len) * speed * dt,
-          pz + (wz / len) * speed * dt,
+          { x: px, y: py, z: pz },
+          (wx / len) * speed * dt,
+          (wz / len) * speed * dt,
           RADIUS,
-          py + 0.08,
-          py + height,
+          height,
+          grounded,
         );
+        if (n.y > py) floor = n.y;
         px = n.x;
         pz = n.z;
       }
@@ -6538,7 +6544,7 @@ function frame(now: number) {
       }
       jumpHeld = keys.has("Space");
       if (grounded && vy <= 0) {
-        py = gh;
+        py = floor;
         vy = 0;
       } else {
         vy += -tuning.gravity * dt;

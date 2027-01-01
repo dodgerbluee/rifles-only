@@ -1,10 +1,10 @@
 /**
  * Cut (and Cove/Parish) climbs used to act as XZ walls. Walking onto a tread
- * should lift you.
+ * should lift you, and on a slow computer you should not fall through the flight.
  */
 import * as THREE from "three";
 import { buildMap } from "../src/maps/index.ts";
-import { collideXZ, groundHeight } from "../src/world.ts";
+import { groundHeight, walkMove } from "../src/world.ts";
 
 let failed = 0;
 function check(name: string, ok: boolean, extra = "") {
@@ -14,26 +14,31 @@ function check(name: string, ok: boolean, extra = "") {
 
 const R = 0.32;
 
+/** One step is one frame: 0.28 m is a running player at about 20 frames a second. */
+const STEP = 0.28;
+
+/** Walks with the game's own movement, covering the same distance whatever the step. */
 function walk3(
-  colliders: { min: THREE.Vector3; max: THREE.Vector3; walk?: boolean }[],
+  colliders: Parameters<typeof walkMove>[0],
   x: number,
   z: number,
   y: number,
   dx: number,
   dz: number,
   steps: number,
+  step = STEP,
 ) {
   const len = Math.hypot(dx, dz) || 1;
-  const sx = (dx / len) * 0.28;
-  const sz = (dz / len) * 0.28;
   let peak = y;
-  for (let i = 0; i < steps; i++) {
-    const n = collideXZ(colliders, x + sx, z + sz, R, y + 0.08, y + 1.7);
-    if (Math.hypot(n.x - x, n.z - z) < 0.02) break;
+  for (let i = 0; i < (steps * STEP) / step; i++) {
+    const floor = groundHeight(colliders, x, z, R, y);
+    const n = walkMove(colliders, { x, y, z }, (dx / len) * step, (dz / len) * step, R, 1.78, true);
+    const went = Math.hypot(n.x - x, n.z - z);
     x = n.x;
     z = n.z;
-    y = groundHeight(colliders, x, z, R, y);
+    y = n.y > y ? n.y : floor;
     peak = Math.max(peak, y);
+    if (went < step * 0.07) break;
   }
   return { x, z, y, peak };
 }
@@ -45,6 +50,12 @@ check("Cut pit ramp climbs to the terrace", pit.peak >= 3, `y=${pit.peak.toFixed
 
 const rim = walk3(cut.colliders, -24.2, 8, 3.2, -1, 0, 48);
 check("Cut terrace ramp climbs to the rim", rim.peak >= 6, `y=${rim.peak.toFixed(2)} x=${rim.x.toFixed(1)}`);
+
+// 60 and 30 frames a second, and the slowest frame with a knife out.
+for (const step of [0.0975, 0.195, 0.366]) {
+  const at = walk3(cut.colliders, -14.2, 4, 0, -1, 0, 24, step);
+  check(`Cut pit ramp holds you at ${step} m a frame`, at.y >= 3, `y=${at.y.toFixed(2)} x=${at.x.toFixed(1)}`);
+}
 
 const north = walk3(cut.colliders, 0, 26, 0, 0, 1, 40);
 check("Cut north wall still blocks", north.z < 32, `z=${north.z.toFixed(2)}`);

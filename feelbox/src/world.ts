@@ -831,6 +831,34 @@ export function groundHeight(colliders: Aabb[], x: number, z: number, radius: nu
   return 0;
 }
 
+/** Stairs rise about twice as fast as they run, so feet have to find the next tread this often. */
+const STRIDE = 0.12;
+
+/**
+ * Walk one frame's distance. A slow frame covers several treads at once; taken in one go the
+ * feet fall behind the flight and drop through it, so on the ground a long move is cut up.
+ * `y` is higher than it was only if the move climbed.
+ */
+export function walkMove(
+  colliders: Aabb[],
+  from: { x: number; y: number; z: number },
+  dx: number,
+  dz: number,
+  radius: number,
+  height: number,
+  onGround: boolean,
+) {
+  let { x, y, z } = from;
+  const hops = onGround ? Math.max(1, Math.ceil(Math.hypot(dx, dz) / STRIDE)) : 1;
+  for (let i = 0; i < hops; i++) {
+    if (i > 0) y = Math.max(y, groundHeight(colliders, x, z, radius, y));
+    const n = collideXZ(colliders, x + dx / hops, z + dz / hops, radius, y + 0.08, y + height);
+    x = n.x;
+    z = n.z;
+  }
+  return { x, y, z };
+}
+
 export function inSite(world: World, id: Site["id"], x: number, z: number, y: number) {
   const s = world.sites.find((site) => site.id === id);
   if (!s) return false;
