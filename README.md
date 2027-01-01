@@ -1,14 +1,82 @@
 # Rifles Only
 
-Rifles-only competitive shooter. The 1.0 mode is **Last Wire** on **Wharf**: Ember vs Stone, first to six rounds, sides swap after five. One team plants the Wire at **Ice** (A) or **Slip** (B); the other cuts it or holds the clock. This repo’s playable build is the browser feelbox — 5v5, bots fill empty seats, a joining human takes a bot’s slot.
+A browser shooter with rifles only, for you and your friends, on your own server.
 
-The Unity project under `game/` is reference / later work. **Play and deploy the feelbox.**
+![The start page: a snowy dockyard at night, and a server to join](docs/home.jpg)
 
-## Play the same match together
+## What it does
 
-Two processes: a **lobby** that serves the client and lists servers, and a **game** instance that actually simulates Last Wire. Browsers never host. Restarting the game container starts a fresh match.
+- **Last Wire**, five against five: Ember plants the Wire, Stone cuts it or holds the clock. First to six rounds, sides swap after five.
+- Bots fill the empty seats. A player who joins takes a bot's place.
+- Seven maps that rotate, and a map studio to draw your own.
+- Accounts keep a name, a look and a career record.
+- Runs in a desktop browser with a mouse and keyboard. Nothing to install for players.
 
-## Local (dev)
+## Install
+
+You need Docker with Compose. Save this as `docker-compose.yml`, or paste it into Portainer, and run `docker compose up -d`.
+
+```yaml
+services:
+  lobby:
+    image: ghcr.io/dodgerbluee/rifles-only:latest
+    restart: unless-stopped
+    environment:
+      - ROLE=lobby
+      - GAME_WS=ws://game:8081/ws
+      - DATA_DIR=/data
+    ports:
+      - "8080:8080"
+    volumes:
+      - rifles-data:/data
+
+  game:
+    image: ghcr.io/dodgerbluee/rifles-only:latest
+    restart: unless-stopped
+    environment:
+      - ROLE=game
+      - PORT=8081
+      - LOBBY_URL=http://lobby:8080
+      - DATA_DIR=/data
+    depends_on:
+      - lobby
+    volumes:
+      - rifles-data:/data
+
+volumes:
+  rifles-data:
+```
+
+The **lobby** serves the page, the accounts and the server list. The **game** plays the match. Both must use the same data volume: accounts, bans and the secret they share are kept there. The [docker-compose.yml](docker-compose.yml) in this repository does the same with a `./data` folder (`FEELBOX_DATA` changes it).
+
+| Variable | For | Meaning |
+|---|---|---|
+| `GAME_NAME` | game | Name in the server list. Default `Last Wire` |
+| `GAME_MAP` | game | First map: `wharf`, `harbor`, `cove`, `parish`, `cut`, `siding` or `dust2` |
+| `GAME_PER_TEAM` | game | Players on a side, 1 to 8. Default 5 |
+| `GAME_BOT_SKILL` | game | `easy`, `normal` or `hard` |
+| `TRUSTED_PROXIES` | lobby | Address or range of your reverse proxy, such as `172.18.0.5`. See below |
+| `INGEST_TOKEN` | both | Your own secret for handing in stats. Leave it out, and the lobby makes one in the data volume. Needed only if the two do not share a volume |
+
+## First-run setup
+
+1. Open `http://<your server>:8080` and press **Play**. Players need an account: **Log in**, then **Create an account**. Passwords are at least 10 characters.
+2. For play over the internet, put a reverse proxy with HTTPS in front of port 8080 and let it pass WebSockets. Set `TRUSTED_PROXIES` to the proxy's address. Without it, all players behind the proxy share one sign-in limit.
+3. Only let in people you trust. Anyone in a match can use its admin panel, and there are no separate admin accounts.
+
+Ten wrong passwords for one account, or thirty from one address, stop further tries for up to 15 minutes. One address can make 20 accounts an hour.
+
+## Backup and upgrade
+
+All state is in the data volume: `accounts.json` (logins and bans), `career.json`, `studio-maps/`, `studio-draft.json` and `ingest-token`. Stop the containers and copy the folder.
+
+To upgrade, run `docker compose pull && docker compose up -d`. Update both containers together. A match in progress starts again.
+
+The containers start as root only to take over the files above from older versions, then run as user 10001. Nothing else in the folder changes owner. If that is not possible, they keep running as root and the log says so.
+
+## Development
+
+You need Node.js 22.
 
 ```bash
 cd feelbox
@@ -16,33 +84,14 @@ npm ci
 npm run dev:full
 ```
 
-That starts the dedicated match on **8081**, the lobby API on **8080**, and Vite on **5173**. Open `http://localhost:5173`, pick Ember/Stone, join the listed server, then click to play. On the LAN, open `http://HOST_IP:5173`.
+This starts the game on 8081, the lobby on 8080 and Vite on 5173. Open `http://localhost:5173`. Before a pull request, run `npm run build` and `npm test`.
 
-Client-only (`npm run dev`) still opens Vite, but the server list stays empty until the game process is running.
+To build and run the image from source: `docker compose -f feelbox/docker-compose.yml up --build`.
 
-## Docker (one public port)
+- [feelbox/README.md](feelbox/README.md): scripts and how the parts fit together
+- [CONTEXT.md](CONTEXT.md): the words the game uses
+- `game/` is an early Unity project, kept for reference. The game you play is in `feelbox/`.
 
-From the repo root (pulls the published image):
+## Licence
 
-```bash
-docker compose up -d
-```
-
-- Lobby: `http://HOST_IP:8080` (static client + `/api/servers` + `/play/ws` proxy)
-- Game: internal `8081` (simulation). Restart this container to reset the match.
-- Logins, bans, and saved studio maps persist in `./data` (`accounts.json`). Override with `FEELBOX_DATA=/path`.
-- Override the published port: `FEELBOX_PORT=9090 docker compose -f feelbox/docker-compose.yml up --build`
-
-Build from source: `docker compose -f feelbox/docker-compose.yml up --build`.
-
-## Ports
-
-| What | Port |
-| --- | --- |
-| Docker lobby (HTTP + `/play/ws`) | `8080` (`FEELBOX_PORT`) |
-| Dedicated game (internal) | `8081` |
-| Vite dev | `5173` |
-| Dev lobby API | `8080` |
-| Dev game WebSocket | `8081` |
-
-See [feelbox/README.md](feelbox/README.md) for scripts and wiring notes.
+[PolyForm Noncommercial 1.0.0](LICENSE): free for noncommercial use, and the source is available. Parts made by others are listed in [NOTICE](NOTICE).
