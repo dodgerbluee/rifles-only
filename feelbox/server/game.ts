@@ -9,14 +9,14 @@ import { WebSocket, WebSocketServer } from "ws";
 import { SNAP_HZ, TICK_HZ } from "../src/netFeel";
 import { createWireBuf, packSnap } from "../src/netWire";
 import { createSim } from "../src/sim";
-import { admitPlayer, createAccountBook, defaultAccountPath, isPlayerKey } from "./accounts.mjs";
+import { admitPlayer, createAccountBook, defaultAccountPath, defaultDataDir, isPlayerKey } from "./accounts.mjs";
 import { loadServerConfig } from "./config";
+import { ingestTokenPath, readIngestToken } from "./ingest.mjs";
 
 const HOST = process.env.HOST ?? "0.0.0.0";
 const PORT = Number(process.env.PORT ?? 8081);
 const LOBBY_URL = process.env.LOBBY_URL ?? "";
 const GAME_ID = process.env.GAME_ID ?? "default";
-const INGEST_TOKEN = process.env.INGEST_TOKEN ?? "rifles-ingest";
 const cfg = loadServerConfig();
 const GAME_NAME = process.env.GAME_NAME ?? cfg.name;
 const HEARTBEAT_MS = 15_000;
@@ -24,7 +24,10 @@ const DEAD_MS = 45_000;
 const HELLO_MS = 5_000;
 const LOBBY_BEAT_MS = 2000;
 const MAX_NAME = 24;
-const ACCOUNT_PATH = defaultAccountPath(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."));
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const ACCOUNT_PATH = defaultAccountPath(ROOT);
+const DATA_DIR = defaultDataDir(ROOT);
+const VERSION = process.env.APP_VERSION || "dev";
 const book = createAccountBook(ACCOUNT_PATH);
 
 /** @typedef {{ id: number, name: string, playerKey: string, ws: import("ws").WebSocket, helloed: boolean, lastSeen: number }} Peer */
@@ -138,9 +141,10 @@ function parseJson(raw) {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");
-  if (url.pathname === "/health" || url.pathname === "/status") {
-    const body = url.pathname === "/health" ? "ok" : JSON.stringify(sim.status());
-    res.writeHead(200, { "content-type": url.pathname === "/health" ? "text/plain; charset=utf-8" : "application/json" });
+  const health = url.pathname === "/healthz" || url.pathname === "/health";
+  if (health || url.pathname === "/status") {
+    const body = health ? "ok" : JSON.stringify(sim.status());
+    res.writeHead(200, { "content-type": health ? "text/plain; charset=utf-8" : "application/json" });
     res.end(body);
     return;
   }
@@ -302,24 +306,34 @@ setInterval(() => {
   }
 }, HEARTBEAT_MS).unref?.();
 
+/** Stats are retried every two seconds, so say a thing once, not every time. */
+let lastTrouble = "";
+function trouble(message: string) {
+  if (message !== lastTrouble) console.warn(`[career] ${message}`);
+  lastTrouble = message;
+}
+
 async function ingestCareer(body: object) {
   if (!LOBBY_URL) return false;
+  const token = readIngestToken(DATA_DIR);
+  if (!token) {
+    trouble(`waiting for the lobby's ${ingestTokenPath(DATA_DIR)}: both must mount the same data folder, or set the same INGEST_TOKEN`);
+    return false;
+  }
   try {
     const res = await fetch(new URL("/api/career/ingest", LOBBY_URL), {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        ...(INGEST_TOKEN ? { "x-ingest-token": INGEST_TOKEN } : {}),
-      },
-      body: JSON.stringify({ ...body, token: INGEST_TOKEN }),
+      headers: { "content-type": "application/json", "x-ingest-token": token },
+      body: JSON.stringify(body),
     });
     if (!res.ok) {
-      console.warn(`[career] ingest ${res.status}`);
+      trouble(res.status === 401 ? "the lobby refused the stats: INGEST_TOKEN or the data folder differs between the two" : `ingest ${res.status}`);
       return false;
     }
+    lastTrouble = "";
     return true;
   } catch (err) {
-    console.warn("[career] ingest failed", err);
+    trouble(`ingest failed: ${err instanceof Error ? err.message : err}`);
     return false;
   }
 }
@@ -360,5 +374,5 @@ process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 
 server.listen(PORT, HOST, () => {
-  console.log(`Rifles Only game ${GAME_NAME} on http://${HOST}:${PORT}  (/ws)  accounts ${ACCOUNT_PATH}`);
+  console.log(`Rifles Only ${VERSION} game ${GAME_NAME} on http://${HOST}:${PORT}  (/ws)  accounts ${ACCOUNT_PATH}`);
 });

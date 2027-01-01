@@ -195,6 +195,12 @@ async function postAuth(path: string, body: Record<string, string>): Promise<Aut
   return data;
 }
 
+function waitMessage(reason?: string) {
+  if (reason === "limit") return "Too many tries. Wait a few minutes, then try again.";
+  if (reason === "busy") return "The server is busy. Try again in a moment.";
+  return "";
+}
+
 async function pushLobby(rec: AccountRecord) {
   try {
     await fetch("/api/account", {
@@ -360,12 +366,12 @@ export function bindIdentity(opts?: { onChange?: () => void; onRegistered?: () =
               : reason === "email"
                 ? "That email is already registered."
                 : reason === "password"
-                  ? "Password must be at least 8 characters."
+                  ? "Password must be at least 10 characters."
                   : reason === "username-invalid"
                     ? "Username must be 3–18 letters, numbers, or _."
                     : reason === "email-invalid"
                       ? "Enter a valid email."
-                      : "Could not create the account.",
+                      : waitMessage(reason) || "Could not create the account.",
           );
           return;
         }
@@ -397,7 +403,7 @@ export function bindIdentity(opts?: { onChange?: () => void; onRegistered?: () =
       try {
         const data = await postAuth("/api/login", { user, password });
         if (!data.ok) {
-          setErr("#login-err", "Wrong username or password.");
+          setErr("#login-err", waitMessage(data.reason) || "Wrong username or password.");
           return;
         }
         const next = takeSession(data);

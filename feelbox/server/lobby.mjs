@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 import { createAccountBook, defaultAccountPath, defaultDataDir, isPlayerKey, publicAccount } from "./accounts.mjs";
 import { boardSnippet, createCareerBook, defaultCareerPath, emptyCareer, publicCareer } from "./career.mjs";
+import { ensureIngestToken, ingestTokenPath, sameToken } from "./ingest.mjs";
+import { clientAddress, createLimiter, createProxyList } from "./limits.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HOST = process.env.HOST ?? "0.0.0.0";
@@ -30,7 +32,14 @@ function mapFileName(id) {
 const ACCOUNT_PATH = defaultAccountPath(ROOT);
 const accounts = createAccountBook(ACCOUNT_PATH);
 const career = createCareerBook(defaultCareerPath(ROOT));
-const INGEST_TOKEN = process.env.INGEST_TOKEN ?? "rifles-ingest";
+const VERSION = process.env.APP_VERSION || "dev";
+
+const QUARTER = 15 * 60_000;
+const fromTrustedProxy = createProxyList(process.env.TRUSTED_PROXIES);
+// Wrong passwords. Only names that exist get an account counter, so made-up ones cannot fill the table.
+const wrongByAccount = createLimiter({ max: 10, windowMs: QUARTER });
+const wrongByAddress = createLimiter({ max: 30, windowMs: QUARTER });
+const signupsByAddress = createLimiter({ max: 20, windowMs: 4 * QUARTER });
 
 const MIME = {
   ".css": "text/css; charset=utf-8",
@@ -77,20 +86,27 @@ function readJson(req, max = 16 * 1024) {
   });
 }
 
-function privateOrLocalIp(ip) {
-  const v = String(ip || "").replace(/^::ffff:/, "");
-  if (!v || v === "127.0.0.1" || v === "::1" || v === "localhost") return true;
-  if (/^10\./.test(v)) return true;
-  if (/^192\.168\./.test(v)) return true;
-  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(v)) return true;
-  return false;
+let warnedProxy = false;
+
+function visitor(req) {
+  const forwarded = req.headers["x-forwarded-for"];
+  if (forwarded && !warnedProxy && !fromTrustedProxy(String(req.socket.remoteAddress ?? "").replace(/^::ffff:/, ""))) {
+    warnedProxy = true;
+    console.warn(
+      `[lobby] ${req.socket.remoteAddress} passes on visitors' addresses but is not in TRUSTED_PROXIES, so everyone behind it shares one sign-in limit. If it is your reverse proxy, set TRUSTED_PROXIES to its address.`,
+    );
+  }
+  return clientAddress(req.socket.remoteAddress, forwarded, fromTrustedProxy);
 }
 
-/** Shared token when set. Without a token, trust loopback + docker/LAN peers. */
-function ingestAllowed(req, body) {
-  const sent = String(req.headers["x-ingest-token"] || body?.token || "");
-  if (INGEST_TOKEN) return sent === INGEST_TOKEN;
-  return privateOrLocalIp(req.socket.remoteAddress);
+function tooMany(res, waitMs) {
+  res.setHeader("retry-after", String(Math.ceil(waitMs / 1000)));
+  json(res, 429, { ok: false, reason: "limit" });
+}
+
+/** Only the game may hand in stats. Where a request comes from proves nothing: Docker makes the whole internet look local. */
+function ingestAllowed(req) {
+  return sameToken(req.headers["x-ingest-token"], ensureIngestToken(DATA_DIR));
 }
 
 function careerNames(line) {
@@ -146,9 +162,14 @@ function resolveStatic(root, pathname) {
 const server = http.createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");
 
-  if (url.pathname === "/health") {
+  if (url.pathname === "/healthz" || url.pathname === "/health") {
     res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
     res.end("ok");
+    return;
+  }
+
+  if (url.pathname === "/api/version" && req.method === "GET") {
+    json(res, 200, { version: VERSION });
     return;
   }
 
@@ -260,9 +281,16 @@ const server = http.createServer((req, res) => {
   }
 
   if (url.pathname === "/api/register" && req.method === "POST") {
+    const from = visitor(req);
     void readJson(req)
-      .then((body) => {
-        const result = accounts.signup({
+      .then(async (body) => {
+        const wait = signupsByAddress.wait(from);
+        if (wait) {
+          tooMany(res, wait);
+          return;
+        }
+        signupsByAddress.add(from);
+        const result = await accounts.signup({
           email: body?.email,
           username: body?.username,
           password: body?.password,
@@ -270,7 +298,10 @@ const server = http.createServer((req, res) => {
           look: typeof body?.look === "string" ? body.look : "",
         });
         if (!result.ok) {
-          const code = result.reason === "username" || result.reason === "email" ? 409 : 400;
+          const clash = result.reason === "username" || result.reason === "email";
+          const code = clash ? 409 : result.reason === "busy" ? 503 : 400;
+          // A typo costs nothing. A clash counts, or this would list who has an account.
+          if (!clash) signupsByAddress.refund(from);
           json(res, code, { ok: false, reason: result.reason });
           return;
         }
@@ -286,16 +317,33 @@ const server = http.createServer((req, res) => {
   }
 
   if (url.pathname === "/api/login" && req.method === "POST") {
+    const from = visitor(req);
     void readJson(req)
-      .then((body) => {
-        const result = accounts.login({
-          user: body?.user ?? body?.username ?? body?.email,
-          password: body?.password,
-        });
+      .then(async (body) => {
+        const user = body?.user ?? body?.username ?? body?.email;
+        const account = accounts.find(user)?.playerKey;
+        const wait = Math.max(wrongByAddress.wait(from), account ? wrongByAccount.wait(account) : 0);
+        if (wait) {
+          tooMany(res, wait);
+          return;
+        }
+        // Counted before the check, so a burst sent at once cannot slip past the limit.
+        wrongByAddress.add(from);
+        if (account) wrongByAccount.add(account);
+        const result = await accounts.login({ user, password: body?.password });
+        if (result.ok || result.reason === "busy") {
+          wrongByAddress.refund(from);
+          if (account) wrongByAccount.refund(account);
+        }
+        if (result.reason === "busy") {
+          json(res, 503, { ok: false, reason: "busy" });
+          return;
+        }
         if (!result.ok) {
           json(res, 401, { ok: false, reason: "auth" });
           return;
         }
+        if (account) wrongByAccount.clear(account);
         const payload = authPayload(result.rec);
         if (!payload) {
           json(res, 401, { ok: false, reason: "auth" });
@@ -343,7 +391,7 @@ const server = http.createServer((req, res) => {
   if (url.pathname === "/api/career/ingest" && req.method === "POST") {
     void readJson(req)
       .then((body) => {
-        if (!ingestAllowed(req, body)) {
+        if (!ingestAllowed(req)) {
           json(res, 401, { ok: false, reason: "auth" });
           return;
         }
@@ -530,5 +578,9 @@ process.on("SIGTERM", shutdown);
 
 server.listen(PORT, HOST, () => {
   const mode = STATIC_DIR && existsSync(STATIC_DIR) ? `static ${STATIC_DIR}` : "api only";
-  console.log(`Rifles Only lobby ${mode} on http://${HOST}:${PORT}  (proxy ${GAME_WS})  accounts ${ACCOUNT_PATH}`);
+  console.log(`Rifles Only ${VERSION} lobby ${mode} on http://${HOST}:${PORT}  (proxy ${GAME_WS})  accounts ${ACCOUNT_PATH}`);
+  const secret = ensureIngestToken(DATA_DIR);
+  if (!secret) {
+    console.warn(`[career] no stats will be kept: ${ingestTokenPath(DATA_DIR)} cannot be written and INGEST_TOKEN is not set`);
+  }
 });

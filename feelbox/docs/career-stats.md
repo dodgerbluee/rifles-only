@@ -214,7 +214,7 @@ Idempotency on ingest:
 
 ```ts
 type Ingest = {
-  token: string;          // shared INGEST_TOKEN, header or body
+  // the secret goes in the x-ingest-token header
   gameId: string;         // GAME_ID — unique per game service, not a career shard
   matchId: string;        // new uuid (or start ms) on process start / restartMatch
   round: number;
@@ -287,7 +287,7 @@ New module `server/career.mjs`, wired from `server/lobby.mjs`.
 
 | Method | Path | Who | Purpose |
 | --- | --- | --- | --- |
-| POST | `/api/career/ingest` | game | Apply round/match deltas. Requires `INGEST_TOKEN` (header `x-ingest-token`). 401 if the token is set and wrong. In Docker, set the same env on both services. Dev may leave it empty and only accept from loopback. |
+| POST | `/api/career/ingest` | game | Apply round/match deltas. Requires the secret in the `x-ingest-token` header, else 401. It is `INGEST_TOKEN` if set (the same on both services); otherwise the lobby makes one in `DATA_DIR/ingest-token` and the game reads it there. |
 | GET | `/api/career?key=rk_…` | client | Full public career for locker / home. Ratios included. `vs` resolved to `{ key, username, kills, deaths, … }` via the account book (no email). |
 | GET | `/api/career/board?keys=rk_a,rk_b` | client | Tiny public snippets for Tab: `{ kills, deaths, kd, roundWinPct, matches }`. Max 16 keys. Cached in the browser ~30s. |
 
@@ -385,7 +385,7 @@ Follow the existing `npx tsx scripts/*.ts` style (see `scripts/account.ts`).
 - Head mesh kill increments `headKills` and `rifleKills`.
 - Wire-blast / cow damage does not inflate career `damage`.
 - GET board does not include `vs` (keep it small).
-- Empty token rejected when `INGEST_TOKEN` is set.
+- Missing, wrong or old default (`rifles-ingest`) token rejected, whether or not `INGEST_TOKEN` is set.
 - Two ingests, same `matchId+round`, different `gameId` → both apply.
 - Two ingests, same `gameId+matchId+round` → counters move once.
 

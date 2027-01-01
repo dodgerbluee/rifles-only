@@ -195,7 +195,8 @@
         <form id="auth-register">
           <label class="locker-stack"><span>Email</span><input id="reg-email" type="email" autocomplete="email" maxlength="120" required /></label>
           <label class="locker-stack"><span>Username</span><input id="reg-user" type="text" autocomplete="username" maxlength="18" spellcheck="false" required /></label>
-          <label class="locker-stack"><span>Password</span><input id="reg-pass" type="password" autocomplete="new-password" maxlength="200" required /></label>
+          <label class="locker-stack"><span>Password</span><input id="reg-pass" type="password" autocomplete="new-password" minlength="10" maxlength="200" aria-describedby="reg-pass-hint" required /></label>
+          <p class="locker-hint" id="reg-pass-hint">At least 10 characters.</p>
           <p id="reg-err" class="locker-err" hidden></p>
           <p class="locker-hint">The email is only for the account. We don’t send a confirmation.</p>
           <div class="locker-footer">
