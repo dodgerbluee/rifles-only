@@ -2,9 +2,10 @@
  * Lobby career book: playerKey → counters across matches on this lobby.
  * Game boxes POST deltas; the lobby merges. Do not shard by GAME_ID.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { defaultDataDir, isPlayerKey } from "./accounts.mjs";
+import { writeFileWhole } from "./files.mjs";
 
 const VS_CAP = 32;
 const SEEN_CAP = 200;
@@ -230,8 +231,7 @@ function readStore(filePath) {
 }
 
 function writeStore(filePath, data) {
-  mkdirSync(path.dirname(filePath), { recursive: true });
-  writeFileSync(filePath, `${JSON.stringify(data)}\n`);
+  writeFileWhole(filePath, `${JSON.stringify(data)}\n`);
 }
 
 function ingestId(body) {

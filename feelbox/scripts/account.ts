@@ -1,11 +1,12 @@
 /**
  * Credentials mint a server-side playerKey; banned keys cannot join.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   applySession,
+  clearAccount,
   cleanName,
   isPlayerKey,
   loadAccount,
@@ -13,12 +14,14 @@ import {
   saveCharacter,
   type KV,
 } from "../src/account.ts";
+import { prefs, savePrefs } from "../src/prefs.ts";
 import {
   admitPlayer,
   createAccountBook,
   defaultAccountPath,
   defaultDataDir,
   generatePlayerKey,
+  hashPassword,
   publicAccount,
 } from "../server/accounts.mjs";
 
@@ -73,10 +76,10 @@ const dir = mkdtempSync(join(tmpdir(), "rifles-account-"));
 const file = join(dir, "accounts.json");
 try {
   const book = createAccountBook(file);
-  const signed = book.signup({
+  const signed = await book.signup({
     email: "reed@example.com",
     username: "Reed",
-    password: "longrifle",
+    password: "longrifle41",
     name: "Reed",
     look,
   });
@@ -84,10 +87,10 @@ try {
   const key = signed.rec?.playerKey;
   check("signup mints a player key", isPlayerKey(key));
   check("client strips You", cleanName("You") === "" && cleanName("you") === "");
-  const youNamed = book.signup({
+  const youNamed = await book.signup({
     email: "mina@example.com",
     username: "mina",
-    password: "longrifle",
+    password: "longrifle41",
     name: "You",
     look,
   });
@@ -98,23 +101,31 @@ try {
   const fromDisk = book.get(key);
   check("lobby signup writes name and look", fromDisk?.name === "Reed" && fromDisk?.look === look);
 
-  const logged = book.login({ user: "reed", password: "longrifle" });
+  const logged = await book.login({ user: "reed", password: "longrifle41" });
   check("login with username returns the same key", logged.ok === true && logged.rec?.playerKey === key);
-  const emailed = book.login({ user: "Reed@example.com", password: "longrifle" });
+  const emailed = await book.login({ user: "Reed@example.com", password: "longrifle41" });
   check("login with email returns the same key", emailed.ok === true && emailed.rec?.playerKey === key);
-  const badPass = book.login({ user: "reed", password: "wrongpass" });
+  const badPass = await book.login({ user: "reed", password: "wrongpass" });
   check("wrong password cannot login", badPass.ok === false && badPass.reason === "auth");
 
-  const taken = book.signup({
+  check("nine characters are too few", (await book.signup({ email: "nia@example.com", username: "nia", password: "ninechars" })).reason === "password");
+  // Accounts from before the longer minimum keep their password.
+  const old = JSON.parse(readFileSync(file, "utf8"));
+  const short = "eightchr";
+  old.accounts[key].passwordHash = await hashPassword(short);
+  writeFileSync(file, JSON.stringify(old));
+  check("an older eight-character password still signs in", (await book.login({ user: "reed", password: short })).ok === true);
+
+  const taken = await book.signup({
     email: "other@example.com",
     username: "reed",
-    password: "longrifle",
+    password: "longrifle41",
   });
   check("duplicate username is rejected", taken.ok === false && taken.reason === "username");
-  const takenEmail = book.signup({
+  const takenEmail = await book.signup({
     email: "reed@example.com",
     username: "other",
-    password: "longrifle",
+    password: "longrifle41",
   });
   check("duplicate email is rejected", takenEmail.ok === false && takenEmail.reason === "email");
 
@@ -134,10 +145,10 @@ try {
 
   const later = createAccountBook(file);
   check("ban survives lobby reload", admitPlayer(later, key).ok === false && admitPlayer(later, key).reason === "banned");
-  const other = later.signup({
+  const other = await later.signup({
     email: "cal@example.com",
     username: "cal",
-    password: "longrifle",
+    password: "longrifle41",
   });
   check("a different account may still join", other.ok === true && admitPlayer(later, other.rec.playerKey).ok === true);
   check("name is not enough to join after ban", admitPlayer(later, "Reed").ok === false);
@@ -161,6 +172,19 @@ try {
   else process.env.DATA_DIR = prevData;
   if (prevAcc == null) delete process.env.ACCOUNTS_PATH;
   else process.env.ACCOUNTS_PATH = prevAcc;
+}
+
+{
+  // Two tabs, and the player signs out in the other one.
+  const shared = memory();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: shared });
+  prefs.playerKey = generatePlayerKey();
+  persistAccount({ playerKey: prefs.playerKey, name: "Reed", look }, shared);
+  savePrefs();
+  check("saving a setting keeps the account", !!loadAccount(shared));
+  clearAccount(shared);
+  savePrefs();
+  check("saving a setting does not sign back in", loadAccount(shared) === null);
 }
 
 if (failed) {

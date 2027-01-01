@@ -159,7 +159,8 @@ export function syncAccountToPrefs() {
 }
 
 export function persistPrefsAccount() {
-  if (!loadAccount() && !prefs.playerKey) return;
+  // Signed out, perhaps in another tab: saving a setting must not sign back in.
+  if (!loadAccount()) return;
   persistAccount({
     playerKey: prefs.playerKey || accountKey(),
     name: prefs.name,
@@ -169,7 +170,22 @@ export function persistPrefsAccount() {
 
 onPrefsSaved(persistPrefsAccount);
 
+/** Only for what to show. The server decides for itself. */
+let admin = false;
+
+export function isAdmin() {
+  return admin;
+}
+
+let onSessionEnd = () => {};
+
+/** The server no longer knows us: the sign-in ran out, or was ended elsewhere. */
+export function endSession() {
+  onSessionEnd();
+}
+
 type AuthBody = {
+  admin?: boolean;
   ok?: boolean;
   reason?: string;
   playerKey?: string;
@@ -195,12 +211,18 @@ async function postAuth(path: string, body: Record<string, string>): Promise<Aut
   return data;
 }
 
+function waitMessage(reason?: string) {
+  if (reason === "limit") return "Too many tries. Wait a few minutes, then try again.";
+  if (reason === "busy") return "The server is busy. Try again in a moment.";
+  return "";
+}
+
 async function pushLobby(rec: AccountRecord) {
   try {
     await fetch("/api/account", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ playerKey: rec.playerKey, name: rec.name, look: rec.look }),
+      body: JSON.stringify({ name: rec.name, look: rec.look }),
     });
   } catch {
     /* lobby optional */
@@ -274,6 +296,7 @@ function takeSession(data: AuthBody): AccountRecord | null {
     looks: data.looks,
   });
   if (!next) return null;
+  admin = data.admin === true;
   prefs.playerKey = next.playerKey;
   prefs.name = next.username || next.name;
   if (next.look) prefs.lookId = next.look;
@@ -299,16 +322,30 @@ export function bindIdentity(opts?: { onChange?: () => void; onRegistered?: () =
     opts?.onChange?.();
   };
 
-  const logout = () => {
+  const forget = () => {
+    admin = false;
+    document.body.classList.remove("admin");
+    document.querySelector("#admin")?.classList.remove("on");
     prefs.playerKey = "";
     clearAccount();
     savePrefs();
     notify();
   };
+  onSessionEnd = forget;
+  // Signed out in another tab.
+  addEventListener("storage", (e) => {
+    if (e.key === ACCOUNT_KEY && !e.newValue && prefs.playerKey) forget();
+  });
 
   document.querySelector("#home-logout")?.addEventListener("click", (e) => {
     e.stopPropagation();
-    logout();
+    void fetch("/api/logout", { method: "POST" })
+      .then((res) => {
+        if (res.ok) forget();
+      })
+      .catch(() => {
+        /* still signed in, so keep showing it */
+      });
   });
   document.querySelector("#home-login")?.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -360,12 +397,12 @@ export function bindIdentity(opts?: { onChange?: () => void; onRegistered?: () =
               : reason === "email"
                 ? "That email is already registered."
                 : reason === "password"
-                  ? "Password must be at least 8 characters."
+                  ? "Password must be at least 10 characters."
                   : reason === "username-invalid"
                     ? "Username must be 3–18 letters, numbers, or _."
                     : reason === "email-invalid"
                       ? "Enter a valid email."
-                      : "Could not create the account.",
+                      : waitMessage(reason) || "Could not create the account.",
           );
           return;
         }
@@ -397,7 +434,7 @@ export function bindIdentity(opts?: { onChange?: () => void; onRegistered?: () =
       try {
         const data = await postAuth("/api/login", { user, password });
         if (!data.ok) {
-          setErr("#login-err", "Wrong username or password.");
+          setErr("#login-err", waitMessage(data.reason) || "Wrong username or password.");
           return;
         }
         const next = takeSession(data);
@@ -436,18 +473,24 @@ export function bindIdentity(opts?: { onChange?: () => void; onRegistered?: () =
     const key = rec?.playerKey;
     if (!key) return;
     try {
-      const res = await fetch(`/api/account?key=${encodeURIComponent(key)}`);
-      if (!res.ok) return;
-      const body = (await res.json()) as { name?: string; look?: string; username?: string };
-      if (typeof body.look === "string" && body.look && body.look !== rec.look) {
-        persistAccount({
-          playerKey: key,
-          username: typeof body.username === "string" ? body.username : rec.username,
-          name: typeof body.name === "string" ? body.name : rec.name,
-          look: body.look,
-        });
-        notify();
+      const res = await fetch("/api/account");
+      if (res.status === 401) {
+        forget();
+        return;
       }
+      if (!res.ok) return;
+      const body = (await res.json()) as AuthBody;
+      if (!isPlayerKey(body.playerKey)) return;
+      admin = body.admin === true;
+      if (body.playerKey !== key || (body.look && body.look !== rec.look)) {
+        persistAccount({
+          playerKey: body.playerKey,
+          username: body.username ?? rec.username,
+          name: body.name ?? rec.name,
+          look: body.look || rec.look,
+        });
+      }
+      notify();
     } catch {
       /* local cache is enough */
     }

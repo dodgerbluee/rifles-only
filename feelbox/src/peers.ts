@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { collideXZ, groundHeight, type World } from "./world";
+import { groundHeight, walkMove, type World } from "./world";
 import { addBotSlot, claimSlot, plantingTeam, slotById, vacateSlot, type Match, type Team } from "./match";
 import { despawnBot, spawnBot, type Bot } from "./bots";
 import type { NetHandle, Pawn, PlayerInput, Snapshot, Weapon } from "./net";
@@ -369,15 +369,17 @@ export function tickRemote(r: Remote, dt: number, time: number, world: World, fr
   const len = Math.hypot(wx, wz);
   const gh = groundHeight(world.colliders, r.x, r.z, RADIUS, r.y);
   const grounded = r.y <= gh + 0.06 && r.vy <= 0.2;
+  let floor = gh;
   if (len > 0) {
-    const n = collideXZ(world.colliders, r.x + (wx / len) * speed * dt, r.z + (wz / len) * speed * dt, RADIUS, r.y + 0.08, r.y + height);
+    const n = walkMove(world.colliders, r, (wx / len) * speed * dt, (wz / len) * speed * dt, RADIUS, height, grounded);
+    if (n.y > r.y) floor = n.y;
     r.x = n.x;
     r.z = n.z;
   }
   if (!rooted && grounded && inp.jump && !r.jumpHeld) r.vy = Math.sqrt(2 * tuning.jumpH * tuning.gravity);
   r.jumpHeld = !!inp.jump;
   if (grounded && r.vy <= 0) {
-    r.y = gh;
+    r.y = floor;
     r.vy = 0;
   } else {
     r.vy += -tuning.gravity * dt;

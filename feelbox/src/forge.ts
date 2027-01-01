@@ -986,7 +986,7 @@ export function forgeMaterial(opts: { snow?: number; glow?: number } = {}) {
         .replace("#include <normal_fragment_maps>", BUMP)
         .replace(
           "#include <emissivemap_fragment>",
-          "#include <emissivemap_fragment>\n totalEmissiveRadiance += vColor * forgeGlow * forgeGlowK * dot(diffuse, vec3(.3333));",
+          "#include <emissivemap_fragment>\n totalEmissiveRadiance += vColor.rgb * forgeGlow * forgeGlowK * dot(diffuse, vec3(.3333));",
         );
   };
   return m;

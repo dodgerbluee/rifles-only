@@ -11,7 +11,7 @@ import "./reel.css";
 import { stopBed, boltWork, explosion, farShot, ownShot, setListener, setMix, snapPast, strike, weatherBed } from "./sound";
 import { tintArms } from "./hands";
 import { nadeGeometry, nadeMesh } from "./nades";
-import { collideXZ, groundHeight, inSite, rayShot, rayWorld, spawnYaw } from "./world";
+import { collideXZ, groundHeight, inSite, rayShot, rayWorld, spawnYaw, walkMove } from "./world";
 import { buildMap, MAPS, LAYOUT_SPECS, compileLayout, specForMap, type MapId } from "./maps";
 import { asLayoutSpec, buildingFloors, buildingHasRoof, buildingInterior, partitionFloors, RAMP_RISE, rampLow, rampRise, type LayoutSpec } from "./maps/layout";
 import { botTargets, createBots, despawnBot, HEAD_POP_RATE, hurtBot, popHead, popPawnHead, refillBotPawn, resetBots, restoreHead, restorePawnHead, spawnBot, updateBots, updateGore, type Bot } from "./bots";
@@ -254,11 +254,11 @@ import {
   pressFire,
   releaseFire,
 } from "./fireQueue";
-import { accountKey, accountLook, closeLogin, closeRegister, isRegistered, openLogin, paintIdentity } from "./account";
+import { accountKey, accountLook, closeLogin, closeRegister, endSession, isAdmin, isRegistered, openLogin, paintIdentity } from "./account";
 import { careerBoard, closeStatsPage, loadBoard, loadCareer, openStatsPage, paintStatsChrome, paintStatsPage, statsPageOpen, vsRecord } from "./career";
 import { createGameRenderer } from "./gl";
 import { refreshLobby, setIdentityHandlers, setJoinHandler, startLobby } from "./lobby";
-import { COW_SECS, connectNet, playWsUrl, serverGone, setNetName, setNetSkin, setNetLook, setNetPlayerKey, type NetHandle, type Snapshot } from "./net";
+import { COW_SECS, connectNet, playWsUrl, serverGone, setNetName, setNetSkin, setNetLook, type NetHandle, type Snapshot } from "./net";
 import {
   applyMatchSnap,
   buildSnapshot,
@@ -415,7 +415,6 @@ const match = createMatch();
   setNetName(prefs.name);
   setNetSkin(prefs.skin);
   setNetLook(accountLook() || packLook(prefs.look));
-  setNetPlayerKey(accountKey() || prefs.playerKey);
 }
 const bots = createBots(scene, world, match);
 let playerId = humanSlot(match)?.id ?? 0;
@@ -478,16 +477,22 @@ function bindNet(handle: NetHandle) {
   handle.onRole((role) => {
     if (role === "client") lastBeat = performance.now();
     if (role === "client" && prefs.team && document.body.classList.contains("started")) {
-      handle.sendEvent({ kind: "joinTeam", team: prefs.team, name: prefs.name, skin: prefs.skin, look: accountLook() || packLook(prefs.look), playerKey: accountKey() || prefs.playerKey });
+      handle.sendEvent({ kind: "joinTeam", team: prefs.team, name: prefs.name, skin: prefs.skin, look: accountLook() || packLook(prefs.look) });
     }
     paintJoin();
   });
   handle.onStatus(() => {
+    if (handle.status === "rejected" && handle.rejectReason === "register") endSession();
     paintJoin();
   });
 }
 
 let joiningName = "";
+
+const REJECTED: Record<string, string> = {
+  banned: "You are banned from this server.",
+  setup: "This server is not set up right. Its owner can see why in the log.",
+};
 
 function joinPanel() {
   return document.querySelector<HTMLElement>("#join-team");
@@ -566,7 +571,6 @@ function sendJoinTeam(team: Team) {
       name: prefs.name,
       skin: prefs.skin,
       look: joinLook(),
-      playerKey: accountKey() || prefs.playerKey,
     });
   }
   paintTeamPick();
@@ -774,7 +778,7 @@ function paintJoin() {
       el.classList.add("busy");
       el.hidden = false;
     } else if (net.status === "rejected") {
-      el.textContent = net.rejectReason === "banned" ? "This key is banned." : "Could not join. Register first.";
+      el.textContent = REJECTED[net.rejectReason] ?? "You are signed out. Log in to join.";
       el.hidden = false;
     } else {
       el.textContent = "";
@@ -815,7 +819,7 @@ function paintJoin() {
   setGunPreviewVisible(!!gunStep);
   const ask = document.querySelector<HTMLElement>("#join-team .join-ask");
   if (ask) {
-    ask.textContent = !ready ? "Connecting" : gunStep ? "Select two weapons" : "Pick a side";
+    ask.textContent = net.status === "rejected" ? "Could not join" : !ready ? "Connecting" : gunStep ? "Select two weapons" : "Pick a side";
   }
   if (!list) return;
   for (const row of list.querySelectorAll<HTMLButtonElement>(".server-row")) {
@@ -1322,11 +1326,12 @@ async function refreshLobbyStudioMaps() {
 
 async function postStudioMap(spec: LayoutSpec) {
   try {
-    await fetch("/api/studio-maps", {
+    const res = await fetch("/api/studio-maps", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(spec),
     });
+    if (!res.ok) return;
     if (!lobbyStudioMaps.some((d) => d.id === spec.id)) {
       lobbyStudioMaps = [...lobbyStudioMaps, { id: spec.id, title: spec.title || spec.id }];
       fillAdminMaps();
@@ -1355,6 +1360,10 @@ async function sendStudioToServer() {
   const status = document.querySelector("#studio-status");
   if (net.role !== "client") {
     if (status) status.textContent = "join a server, then Server";
+    return;
+  }
+  if (!isAdmin()) {
+    if (status) status.textContent = "only an admin can change the server's map";
     return;
   }
   await postStudioMap(play);
@@ -2328,7 +2337,9 @@ async function saveStudio() {
     await postDraft(studio.spec);
     status.textContent = "Saved studio-draft.json — ask the agent to finalize";
   } catch {
-    status.textContent = "Downloaded spec · lobby save failed, paste the JSON if needed";
+    status.textContent = isAdmin()
+      ? "Downloaded spec · lobby save failed, paste the JSON if needed"
+      : "Downloaded spec · only an admin can save it on the server";
   }
 }
 
@@ -2401,6 +2412,21 @@ function returnToStudio() {
   applyOrbit(camera, studio.cam);
 }
 
+async function showVersion() {
+  const link = document.querySelector<HTMLElement>("#app-version");
+  const text = document.querySelector<HTMLElement>("#app-version-n");
+  if (!link || !text) return;
+  try {
+    const { version } = (await (await fetch("/api/version")).json()) as { version?: string };
+    if (!version) return;
+    text.textContent = version;
+    link.setAttribute("aria-label", `Version ${version}, release notes`);
+    link.hidden = false;
+  } catch {
+    /* no lobby, no number */
+  }
+}
+
 function rebuildPawns() {
   pawnStyle.current = rules.classicPawn ? "classic" : "limbs";
   meshStyle.current = prefs.meshStyle;
@@ -2468,7 +2494,6 @@ setIdentityHandlers({
     setNetName(prefs.name);
     setNetSkin(prefs.skin);
     setNetLook(accountLook() || packLook(prefs.look));
-    setNetPlayerKey(accountKey() || prefs.playerKey);
     paintLocker();
     paintStatsChrome();
     if (!accountKey() && statsPageOpen()) closeStatsPage();
@@ -2538,6 +2563,7 @@ paintStatsChrome();
     e.stopPropagation();
     leaveLocker();
   });
+  void showVersion();
   document.querySelector(".settings-nav")?.addEventListener("click", (e) => {
     const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(".settings-nav-btn");
     const section = btn?.dataset.settingsSection;
@@ -5526,6 +5552,7 @@ function frame(now: number) {
   const speed = tuning.walk * stanceMul * (ads ? tuning.adsSlow : 1);
   const gh = groundHeight(world.colliders, px, pz, RADIUS, py);
   grounded = py <= gh + 0.06 && vy <= 0.2;
+  let floor = gh;
 
   if (!studio.on && alive && !froze && locked) {
     const forwardX = -Math.sin(yaw);
@@ -5555,14 +5582,16 @@ function frame(now: number) {
     const len = Math.hypot(wx, wz);
     walking = len > 0 && alive;
     if (len > 0 && alive) {
-      const n = collideXZ(
+      const n = walkMove(
         world.colliders,
-        px + (wx / len) * speed * dt,
-        pz + (wz / len) * speed * dt,
+        { x: px, y: py, z: pz },
+        (wx / len) * speed * dt,
+        (wz / len) * speed * dt,
         RADIUS,
-        py + 0.08,
-        py + height,
+        height,
+        grounded,
       );
+      if (n.y > py) floor = n.y;
       px = n.x;
       pz = n.z;
     }
@@ -5590,7 +5619,7 @@ function frame(now: number) {
     }
     jumpHeld = keys.has("Space");
     if (grounded && vy <= 0) {
-      py = gh;
+      py = floor;
       vy = 0;
     } else {
       vy += -tuning.gravity * dt;
@@ -6497,6 +6526,7 @@ function frame(now: number) {
       const speed = tuning.walk;
       const gh = groundHeight(world.colliders, px, pz, RADIUS, py);
       grounded = py <= gh + 0.06 && vy <= 0.2;
+      let floor = gh;
       const forwardX = -Math.sin(yaw);
       const forwardZ = -Math.cos(yaw);
       const rightX = Math.cos(yaw);
@@ -6521,14 +6551,16 @@ function frame(now: number) {
       }
       const len = Math.hypot(wx, wz);
       if (len > 0) {
-        const n = collideXZ(
+        const n = walkMove(
           world.colliders,
-          px + (wx / len) * speed * dt,
-          pz + (wz / len) * speed * dt,
+          { x: px, y: py, z: pz },
+          (wx / len) * speed * dt,
+          (wz / len) * speed * dt,
           RADIUS,
-          py + 0.08,
-          py + height,
+          height,
+          grounded,
         );
+        if (n.y > py) floor = n.y;
         px = n.x;
         pz = n.z;
       }
@@ -6538,7 +6570,7 @@ function frame(now: number) {
       }
       jumpHeld = keys.has("Space");
       if (grounded && vy <= 0) {
-        py = gh;
+        py = floor;
         vy = 0;
       } else {
         vy += -tuning.gravity * dt;

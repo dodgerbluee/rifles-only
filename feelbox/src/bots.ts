@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { collideXZ, groundHeight, hasLos, inSite, spawnYaw, type Aabb, type World } from "./world";
-import { snapWalk, stitchPath, walkPath } from "./nav";
+import { settle, snapWalk, stitchPath, underStairs, walkPath } from "./nav";
 import {
   plantingTeam,
   pickupWire,
@@ -52,6 +52,8 @@ export type Bot = {
   lastZ: number;
   seeT: number;
   stuckT: number;
+  /** The waypoint being walked to, the nearest we got, and how long since that improved. */
+  nearing: { x: number; z: number; best: number; idle: number };
   /** Next time a stuck bot may look for another way round. */
   replanAt: number;
   nades: NadeBag;
@@ -120,7 +122,8 @@ function clearPoint(colliders: Aabb[], p: THREE.Vector3, pad = 0.1) {
 function openPoint(colliders: Aabb[], p: THREE.Vector3) {
   const c = collideXZ(colliders, p.x, p.z, RADIUS + 0.14, p.y + 0.08, p.y + 1.7);
   if (Math.hypot(c.x - p.x, c.z - p.z) > 0.08) return null;
-  return new THREE.Vector3(p.x, p.y, p.z);
+  const y = settle(colliders, p.x, p.z, p.y);
+  return underStairs(colliders, p.x, p.z, y) ? null : new THREE.Vector3(p.x, y, p.z);
 }
 
 function makeBot(scene: THREE.Scene, world: World, match: Match, slot: Slot): Bot {
@@ -167,6 +170,7 @@ function makeBot(scene: THREE.Scene, world: World, match: Match, slot: Slot): Bo
     lastZ: spawn.z,
     seeT: 0,
     stuckT: 0,
+    nearing: { x: 0, z: 0, best: Infinity, idle: 0 },
     replanAt: 0,
     nades: fullNades(),
     stunUntil: 0,
@@ -435,10 +439,10 @@ function assignTactics(bots: Bot[], world: World, match: Match, time: number) {
   const living = bots.filter((b) => b.hp > 0 && slotById(match, b.id)?.alive);
   const plant = plantingTeam(match);
   const watch = watchingTeam(match);
-  // Whoever already has the job keeps it unless someone is clearly closer; otherwise two
-  // bots side by side swap it every tick and neither sets off.
+  // Whoever already has the job keeps it unless someone is far closer; otherwise two bots
+  // swap it back and forth, because a route round the houses first leads away from the Wire.
   const onIt = living.find((b) => b.role === "recover" || b.role === "cut")?.id;
-  const toWire = (b: Bot) => distanceToWire(b, match) - (b.id === onIt ? 4 : 0);
+  const toWire = (b: Bot) => distanceToWire(b, match) * (b.id === onIt ? 0.4 : 1) - (b.id === onIt ? 2 : 0);
   for (const b of living) {
     b.role = "route";
     b.site = b.homeSite;
@@ -527,7 +531,10 @@ function syncTacticalRoutes(bots: Bot[], world: World, match: Match) {
     const goal = b.role === "plant" || b.role === "route" ? sitePoint(world, b.site) : b.anchor;
     if (b.routeGoal.distanceToSquared(goal) < 0.8 * 0.8) continue;
     b.routeGoal.copy(goal);
-    b.path = pathForGoal(b.team, goal, world, b.id + match.round * 3, match, new THREE.Vector3(b.x, b.y, b.z));
+    const here = new THREE.Vector3(b.x, b.y, b.z);
+    // The Wire will not wait: go straight there instead of round by a team route.
+    const direct = b.role === "cut" || b.role === "recover" ? walkPath(world.colliders, world.bounds, here, goal) : null;
+    b.path = direct ?? pathForGoal(b.team, goal, world, b.id + match.round * 3, match, here);
     b.wp = Math.min(1, b.path.length - 1);
     b.pauseUntil = 0;
     b.stuckT = 0;
@@ -659,6 +666,21 @@ function wrongFloor(b: Bot, p: THREE.Vector3) {
   return Math.hypot(p.x - b.x, p.z - b.z) < 0.6 && Math.abs(p.y - b.y) >= 1.2;
 }
 
+/** Shuffling on the spot against a wall or ledge: moving, but no nearer the waypoint. */
+function stalled(b: Bot, p: THREE.Vector3, dt: number) {
+  const left = Math.hypot(p.x - b.x, p.z - b.z);
+  const n = b.nearing;
+  if (n.x !== p.x || n.z !== p.z || left < n.best - 0.05) {
+    if (n.x !== p.x || n.z !== p.z || left < n.best) n.best = left;
+    n.x = p.x;
+    n.z = p.z;
+    n.idle = 0;
+    return false;
+  }
+  n.idle += dt;
+  return n.idle > 1.5;
+}
+
 /** Follow a cached path for changing tactical goals; never make objective work rely on local steering alone. */
 function moveTo(b: Bot, goal: THREE.Vector3, dt: number, colliders: Aabb[], time: number, world: World) {
   if (!b.taskGoal || b.taskGoal.distanceToSquared(goal) > 1.2 * 1.2) {
@@ -673,8 +695,10 @@ function moveTo(b: Bot, goal: THREE.Vector3, dt: number, colliders: Aabb[], time
   }
   const target = b.taskPath[b.taskWp] ?? goal;
   if (Math.hypot(target.x - b.x, target.z - b.z) < 0.45 && Math.abs(target.y - b.y) < 1.7) return;
-  if ((b.stuckT > 0.65 || wrongFloor(b, target)) && time > b.replanAt) {
+  const lost = stalled(b, target, dt) || wrongFloor(b, target);
+  if ((b.stuckT > 0.65 || lost) && time > b.replanAt) {
     b.replanAt = time + 0.8;
+    b.nearing.idle = 0;
     b.taskGoal = null;
     b.taskPath = [];
     b.taskWp = 0;
@@ -718,8 +742,9 @@ function roam(b: Bot, dt: number, colliders: Aabb[], time: number, world: World)
       seek(b, target, dt, colliders, time);
       return;
     }
-  } else if ((b.stuckT > 0.65 || wrongFloor(b, target)) && time > b.replanAt) {
+  } else if ((b.stuckT > 0.65 || stalled(b, target, dt) || wrongFloor(b, target)) && time > b.replanAt) {
     b.replanAt = time + 0.8;
+    b.nearing.idle = 0;
     const here = snapWalk(colliders, new THREE.Vector3(b.x, b.y, b.z), world.bounds);
     if (here && Math.hypot(here.x - b.x, here.z - b.z) > 0.08) {
       b.x = here.x;
@@ -835,6 +860,7 @@ export function resetBots(bots: Bot[], world: World, match: Match) {
     b.lastZ = spawn.z;
     b.seeT = 0;
     b.stuckT = 0;
+    b.nearing = { x: 0, z: 0, best: Infinity, idle: 0 };
     b.replanAt = 0;
     b.stunUntil = 0;
     b.role = "route";

@@ -4,4 +4,12 @@ dist
 *.md
 verify-*.png
 .DS_Store
-
+dist-game
+.env*
+data
+accounts.json
+career.json
+ingest-token
+sessions.json
+studio-draft.json
+studio-maps

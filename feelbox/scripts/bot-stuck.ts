@@ -1,13 +1,14 @@
 /**
  * Bots should leave spawn and keep moving along their route, not pin on the
- * same wall. Fail if anyone stays stuck far from their site.
+ * same wall, until they are where their job wants them. Since bots got jobs that
+ * is not always the site itself: most hold an approach to it, so "arrived" means
+ * at the goal they were given. Planting and cutting are done standing still.
  */
 import * as THREE from "three";
-import { createBots, updateBots } from "../src/bots.ts";
+import { createBots, updateBots, type Bot } from "../src/bots.ts";
 import { createMatch } from "../src/match.ts";
 import { buildMap, MAPS, type MapId } from "../src/maps/index.ts";
-import { collideXZ, groundHeight } from "../src/world.ts";
-import { clearWalk } from "../src/nav.ts";
+import { groundHeight, inSite, walkMove, type World } from "../src/world.ts";
 
 let failed = 0;
 function check(name: string, ok: boolean, extra = "") {
@@ -17,27 +18,32 @@ function check(name: string, ok: boolean, extra = "") {
 
 const R = 0.32;
 
-function walkTo(
-  colliders: { min: THREE.Vector3; max: THREE.Vector3; walk?: boolean }[],
-  x: number,
-  z: number,
-  y: number,
-  tx: number,
-  tz: number,
-  steps = 80,
-) {
-  for (let i = 0; i < steps; i++) {
-    const dx = tx - x;
-    const dz = tz - z;
+/** Long enough to cross the largest map (dust2) and plant. */
+const SECONDS = 75;
+
+/** Walk straight from one route point to the next with the players' own movement. */
+function walkTo(colliders: World["colliders"], from: THREE.Vector3, to: THREE.Vector3) {
+  let { x, y, z } = from;
+  for (let i = 0; i < 80; i++) {
+    const dx = to.x - x;
+    const dz = to.z - z;
     const len = Math.hypot(dx, dz);
-    if (len < 0.55) return { x, z, y, ok: true, i };
-    const n = collideXZ(colliders, x + (dx / len) * 0.28, z + (dz / len) * 0.28, R, y + 0.08, y + 1.7);
-    if (Math.hypot(n.x - x, n.z - z) < 0.02) return { x, z, y, ok: false, i };
+    if (len < 0.1) break;
+    const step = Math.min(len, 0.1);
+    const floor = groundHeight(colliders, x, z, R, y);
+    const n = walkMove(colliders, { x, y, z }, (dx / len) * step, (dz / len) * step, R, 1.7, true);
     x = n.x;
     z = n.z;
-    y = groundHeight(colliders, x, z, R, y);
+    y = n.y > y ? n.y : floor;
   }
-  return { x, z, y, ok: Math.hypot(tx - x, tz - z) < 1.2, i: steps };
+  y = groundHeight(colliders, x, z, R, y); // A route may end by stepping off a ledge.
+  return Math.hypot(to.x - x, to.z - z) < 0.45 && Math.abs(to.y - y) < 0.6;
+}
+
+function onTheJob(b: Bot, world: World, wire: { x: number; y: number; z: number }) {
+  if (b.role === "plant") return inSite(world, b.site, b.x, b.z, b.y);
+  const goal = b.role === "cut" || b.role === "recover" ? wire : b.routeGoal;
+  return Math.hypot(b.x - goal.x, b.z - goal.z) < 1.35 && Math.abs(b.y - goal.y) < 1.7;
 }
 
 function runMap(id: MapId) {
@@ -46,26 +52,30 @@ function runMap(id: MapId) {
   const match = createMatch({ claimLocal: false, freezeTime: 0 });
   match.phase = "live";
   const bots = createBots(scene, world, match);
-  const start = bots.map((b) => ({ x: b.x, y: b.y, z: b.z }));
   const pin = bots.map(() => 0);
+  const arrived = bots.map(() => -1);
 
   const gap: string[] = [];
   for (const b of bots) {
     for (let i = 0; i < b.path.length - 1; i++) {
       const a = b.path[i]!;
       const c = b.path[i + 1]!;
-      if (!clearWalk(world.colliders, a.x, a.z, a.y, c.x, c.z) && Math.abs(a.y - c.y) < 1.2) {
-        gap.push(`id=${b.id} ${i}->${i + 1} ${a.x.toFixed(0)},${a.z.toFixed(0)}>${c.x.toFixed(0)},${c.z.toFixed(0)}`);
+      if (!walkTo(world.colliders, a, c)) {
+        gap.push(`id=${b.id} ${i}->${i + 1} ${a.toArray().map((v) => v.toFixed(1))} > ${c.toArray().map((v) => v.toFixed(1))}`);
       }
     }
   }
 
   let t = 1;
-  for (let i = 0; i < 840; i++) {
+  for (let i = 0; i < SECONDS * 30; i++) {
     t += 1 / 30;
     const before = bots.map((b) => ({ x: b.x, z: b.z }));
     updateBots(bots, 1 / 30, t, world.colliders, world, match, [], false, () => {}, () => false, []);
     for (const [j, b] of bots.entries()) {
+      if (onTheJob(b, world, match.wire)) {
+        if (arrived[j]! < 0) arrived[j] = t;
+        continue;
+      }
       const d = Math.hypot(b.x - before[j]!.x, b.z - before[j]!.z);
       if (d < 0.02) pin[j] += 1 / 30;
     }
@@ -74,22 +84,10 @@ function runMap(id: MapId) {
   const stuck: string[] = [];
   const far: string[] = [];
   for (const [i, b] of bots.entries()) {
-    const s = start[i]!;
-    const moved = Math.hypot(b.x - s.x, b.z - s.z);
-    const last = b.path[b.path.length - 1] ?? b.spawn;
-    const left = Math.hypot(b.x - last.x, b.z - last.z);
-    const site = world.sites.find((site) => site.id === b.site)!;
-    const toSite = Math.hypot(b.x - site.x, b.z - site.z);
-    const first = b.path[0] ?? b.spawn;
-    const toFirst = walkTo(world.colliders, s.x, s.z, s.y, first.x, first.z);
-    const d0 = Math.hypot(first.x - s.x, first.z - s.z);
-    const tgt = b.path[b.wp] ?? last;
-    const line = `id=${b.id} ${b.team} ${b.site} pin=${pin[i]!.toFixed(1)}s moved=${moved.toFixed(1)} left=${left.toFixed(1)} toSite=${toSite.toFixed(1)} wp=${b.wp}/${b.path.length} y=${b.y.toFixed(1)} tgtY=${tgt.y.toFixed(1)} d0=${d0.toFixed(1)} firstWalk=${toFirst.ok} pos=${b.x.toFixed(1)},${b.z.toFixed(1)}`;
-    if (pin[i]! > 4 && toSite > 8) {
-      const pts = b.path.map((p) => `${p.x.toFixed(0)},${p.z.toFixed(0)}`).join(">");
-      stuck.push(`${line} path=${pts}`);
-    }
-    if (toSite > 12) far.push(line);
+    const next = b.path[b.wp] ?? b.routeGoal;
+    const line = `id=${b.id} ${b.team} ${b.role} ${b.site} pin=${pin[i]!.toFixed(1)}s wp=${b.wp}/${b.path.length} pos=${b.x.toFixed(1)},${b.y.toFixed(1)},${b.z.toFixed(1)} next=${next.toArray().map((v) => v.toFixed(1))} goal=${b.routeGoal.toArray().map((v) => v.toFixed(1))}`;
+    if (pin[i]! > 4) stuck.push(line);
+    if (arrived[i]! < 0) far.push(line);
   }
 
   console.log(`\n${id}  bots=${bots.length} stuck=${stuck.length} far=${far.length} gaps=${gap.length}`);
@@ -97,7 +95,8 @@ function runMap(id: MapId) {
   for (const line of far) console.log(`  FAR ${line}`);
   for (const line of gap.slice(0, 6)) console.log(`  GAP ${line}`);
   check(`${id}: bots do not pin on walls`, stuck.length === 0, `stuck=${stuck.length}/${bots.length}`);
-  check(`${id}: bots reach their site`, far.length === 0, `far=${far.length}/${bots.length}`);
+  check(`${id}: bots get where they are sent`, far.length === 0, `far=${far.length}/${bots.length}`);
+  check(`${id}: the Wire gets planted`, match.wire.mode === "planted", match.wire.mode);
   check(`${id}: bot routes are walkable`, gap.length === 0, `gaps=${gap.length}`);
 }
 

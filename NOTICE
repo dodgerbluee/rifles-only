@@ -1,0 +1,12 @@
+Required Notice: Copyright (c) 2026 dodgerbluee (https://github.com/dodgerbluee/rifles-only)
+
+Third-party files keep their own licences:
+
+- Archivo typeface, in the web client: Copyright 2020 The Archivo Project Authors
+  (https://github.com/Omnibus-Type/Archivo), SIL Open Font License 1.1
+- three.js, in the web client and the game server: Copyright three.js authors, MIT License
+- ws, in the lobby and the game server: MIT License
+- Unity project template files under game/ (TutorialInfo, SampleScene and the default
+  settings): Unity Technologies, under Unity's own terms
+
+The models, textures, maps and sounds of the browser game are made by its own code.

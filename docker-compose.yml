@@ -17,8 +17,10 @@ services:
       - DATA_DIR=/data
       - ACCOUNTS_PATH=/data/accounts.json
       - CAREER_PATH=/data/career.json
-      # Must match game. Without this, docker-network ingest is rejected.
-      - INGEST_TOKEN=${INGEST_TOKEN:-rifles-ingest}
+      # Optional. Empty: the lobby makes a secret in /data, and the game reads it there.
+      - INGEST_TOKEN=${INGEST_TOKEN:-}
+      # Only behind a reverse proxy: its address, so sign-in limits see real visitors.
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-}
     ports:
       - "8080:8080"
     volumes:
@@ -39,7 +41,7 @@ services:
       - DATA_DIR=/data
       - ACCOUNTS_PATH=/data/accounts.json
       - CAREER_PATH=/data/career.json
-      - INGEST_TOKEN=${INGEST_TOKEN:-rifles-ingest}
+      - INGEST_TOKEN=${INGEST_TOKEN:-}
     expose:
       - "8081"
     depends_on:
