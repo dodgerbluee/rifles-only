@@ -2260,6 +2260,51 @@ body.settings #settings {
   color: var(--bone-2);
 }
 
+.version-row {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  margin-top: auto;
+}
+
+.version-row a {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  font-size: 1.1rem;
+  font-weight: 550;
+  color: var(--bone-2);
+  text-decoration: none;
+}
+
+.version-row a[hidden] {
+  display: none;
+}
+
+.version-row a:hover {
+  color: var(--bone);
+}
+
+.version-row #app-version {
+  gap: 0.35rem;
+  font-size: 13px;
+  color: var(--bone-3);
+}
+
+.version-row #app-version:hover {
+  color: var(--bone);
+}
+
+.version-row svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .settings-nav-btn:hover {
   color: var(--bone);
 }

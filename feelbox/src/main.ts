@@ -2401,6 +2401,21 @@ function returnToStudio() {
   applyOrbit(camera, studio.cam);
 }
 
+async function showVersion() {
+  const link = document.querySelector<HTMLElement>("#app-version");
+  const text = document.querySelector<HTMLElement>("#app-version-n");
+  if (!link || !text) return;
+  try {
+    const { version } = (await (await fetch("/api/version")).json()) as { version?: string };
+    if (!version) return;
+    text.textContent = version;
+    link.setAttribute("aria-label", `Version ${version}, release notes`);
+    link.hidden = false;
+  } catch {
+    /* no lobby, no number */
+  }
+}
+
 function rebuildPawns() {
   pawnStyle.current = rules.classicPawn ? "classic" : "limbs";
   meshStyle.current = prefs.meshStyle;
@@ -2538,6 +2553,7 @@ paintStatsChrome();
     e.stopPropagation();
     leaveLocker();
   });
+  void showVersion();
   document.querySelector(".settings-nav")?.addEventListener("click", (e) => {
     const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(".settings-nav-btn");
     const section = btn?.dataset.settingsSection;
