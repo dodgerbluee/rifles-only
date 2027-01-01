@@ -2,7 +2,9 @@
  * Pawns face -Z (rifle and hands). Toes and the leading stride must also go -Z.
  */
 import * as THREE from "three";
+import { DEFAULT_LOOK } from "../src/look.ts";
 import { buildPawn, stepWalk } from "../src/pawn.ts";
+import { boot as bootShape } from "../src/pawns/rifleman/kit.ts";
 
 let failed = 0;
 function check(name: string, ok: boolean, detail = "") {
@@ -10,18 +12,16 @@ function check(name: string, ok: boolean, detail = "") {
   console.log(`${ok ? "ok" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
 }
 
-function boot(hip: THREE.Object3D) {
-  let found: THREE.Mesh | undefined;
-  hip.traverse((o) => {
-    if (o instanceof THREE.Mesh && o.geometry instanceof THREE.BoxGeometry) found = o;
-  });
-  return found;
+/** Without a browser the pawn has no clothes, so hang the real boot where the game hangs it: off the knee. */
+function boot(knee: THREE.Object3D, d: number) {
+  const mesh = bootShape(DEFAULT_LOOK, d).mesh(new THREE.MeshBasicMaterial());
+  knee.add(mesh);
+  return mesh;
 }
 
 function wz(obj: THREE.Object3D) {
-  const v = new THREE.Vector3();
-  obj.getWorldPosition(v);
-  return v.z;
+  if (obj === lBoot || obj === rBoot) return new THREE.Box3().setFromObject(obj, true).getCenter(new THREE.Vector3()).z;
+  return obj.getWorldPosition(new THREE.Vector3()).z;
 }
 
 const root = new THREE.Group();
@@ -33,12 +33,9 @@ if (!walk) {
 }
 root.updateMatrixWorld(true);
 
-const lBoot = boot(walk.lHip);
-const rBoot = boot(walk.rHip);
-if (!lBoot || !rBoot) {
-  console.error("no boots");
-  process.exit(1);
-}
+const lBoot = boot(walk.lKnee, 1);
+const rBoot = boot(walk.rKnee, -1);
+root.updateMatrixWorld(true);
 
 check("toes sit in front of the left hip (-Z)", wz(lBoot) < wz(walk.lHip), `boot=${wz(lBoot).toFixed(3)} hip=${wz(walk.lHip).toFixed(3)}`);
 check("toes sit in front of the right hip (-Z)", wz(rBoot) < wz(walk.rHip), `boot=${wz(rBoot).toFixed(3)} hip=${wz(walk.rHip).toFixed(3)}`);

@@ -4,11 +4,8 @@ import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// These already failed when CI started running the checks. Remove a line once it is fixed.
-const knownFailures = new Set(["bot-stuck.ts", "cut-stairs.ts", "walk-facing.ts"]);
-
 const dir = dirname(fileURLToPath(import.meta.url));
-const queue = readdirSync(dir).filter((f) => /\.(ts|mjs)$/.test(f) && f !== "run-all.mjs" && !knownFailures.has(f));
+const queue = readdirSync(dir).filter((f) => /\.(ts|mjs)$/.test(f) && f !== "run-all.mjs");
 let failed = 0;
 
 const run = (file) =>
@@ -28,5 +25,4 @@ await Promise.all(
     for (let file = queue.shift(); file; file = queue.shift()) await run(file);
   }),
 );
-for (const file of knownFailures) console.log(`skip ${file} (known failure)`);
 process.exit(failed ? 1 : 0);
