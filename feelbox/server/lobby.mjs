@@ -434,11 +434,12 @@ const server = http.createServer((req, res) => {
   }
 
   if (url.pathname === "/api/heartbeat" && req.method === "POST") {
-    const chunks = [];
-    req.on("data", (c) => chunks.push(c));
-    req.on("end", () => {
-      try {
-        const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (!ingestAllowed(req)) {
+      json(res, 401, { ok: false, reason: "auth" });
+      return;
+    }
+    void readJson(req)
+      .then((body) => {
         const id = typeof body.id === "string" && body.id ? body.id : "default";
         servers.set(id, {
           id,
@@ -452,10 +453,8 @@ const server = http.createServer((req, res) => {
           seen: Date.now(),
         });
         json(res, 200, { ok: true });
-      } catch {
-        json(res, 400, { ok: false });
-      }
-    });
+      })
+      .catch(() => json(res, 400, { ok: false }));
     return;
   }
 

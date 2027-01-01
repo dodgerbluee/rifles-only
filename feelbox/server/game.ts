@@ -306,10 +306,13 @@ setInterval(() => {
   }
 }, HEARTBEAT_MS).unref?.();
 
-/** Stats are retried every two seconds, so say a thing once, not every time. */
+const NO_TOKEN = `waiting for the lobby's ${ingestTokenPath(DATA_DIR)}: both must mount the same data folder, or set the same INGEST_TOKEN`;
+const WRONG_TOKEN = "the lobby does not accept this game: INGEST_TOKEN or the data folder differs between the two";
+
+/** These calls repeat every two seconds, so say a thing once, not every time. */
 let lastTrouble = "";
 function trouble(message: string) {
-  if (message !== lastTrouble) console.warn(`[career] ${message}`);
+  if (message !== lastTrouble) console.warn(`[game] ${message}`);
   lastTrouble = message;
 }
 
@@ -317,7 +320,7 @@ async function ingestCareer(body: object) {
   if (!LOBBY_URL) return false;
   const token = readIngestToken(DATA_DIR);
   if (!token) {
-    trouble(`waiting for the lobby's ${ingestTokenPath(DATA_DIR)}: both must mount the same data folder, or set the same INGEST_TOKEN`);
+    trouble(NO_TOKEN);
     return false;
   }
   try {
@@ -327,7 +330,7 @@ async function ingestCareer(body: object) {
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      trouble(res.status === 401 ? "the lobby refused the stats: INGEST_TOKEN or the data folder differs between the two" : `ingest ${res.status}`);
+      trouble(res.status === 401 ? WRONG_TOKEN : `ingest ${res.status}`);
       return false;
     }
     lastTrouble = "";
@@ -340,12 +343,18 @@ async function ingestCareer(body: object) {
 
 async function beatLobby() {
   if (!LOBBY_URL) return;
+  const token = readIngestToken(DATA_DIR);
+  if (!token) {
+    trouble(NO_TOKEN);
+    return;
+  }
   try {
-    await fetch(new URL("/api/heartbeat", LOBBY_URL), {
+    const res = await fetch(new URL("/api/heartbeat", LOBBY_URL), {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "x-ingest-token": token },
       body: JSON.stringify(sim.status()),
     });
+    if (res.status === 401) trouble(WRONG_TOKEN);
   } catch {
     /* lobby may be restarting */
   }

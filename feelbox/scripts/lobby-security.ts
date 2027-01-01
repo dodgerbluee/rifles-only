@@ -77,6 +77,7 @@ try {
     const name = `INGEST_TOKEN=${env.INGEST_TOKEN ?? "unset"}`;
     await lobby(env, async (at, dir) => {
       check(`${name}: the old public token is refused`, (await ingest(at, "1", { "x-ingest-token": "rifles-ingest" }, { token: "rifles-ingest" })) === 401);
+      check("a stranger cannot list a server", (await post(`${at}/api/heartbeat`, { id: "fake" })).status === 401);
       check(`${name}: no token from a local address is refused`, (await ingest(at, "1", {})) === 401);
       const file = join(dir, "ingest-token");
       check(`${name}: the lobby makes a secret only it can read`, existsSync(file) && (statSync(file).mode & 0o077) === 0);
