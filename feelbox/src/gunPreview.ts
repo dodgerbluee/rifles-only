@@ -7,7 +7,7 @@ import { makeMelee } from "./knife-variants";
 import { PRIMARY_IDS, type SecondaryId } from "./loadout";
 import { prefs } from "./prefs";
 import { studioEnvironment, studioLights } from "./studioLight";
-import { RIFLES, makeKar98, makeKar98Two, makeKar98Scoped, makeMosin, isRifleId, poseAdsMask } from "./weapons";
+import { RIFLES, makeKar98, makeKar98Scoped, makeMosin, isRifleId, poseAdsMask } from "./weapons";
 
 type PreviewKind = "sight" | "inspect";
 
@@ -19,7 +19,6 @@ type Pane = {
 
 const rifles = {
   kar: makeKar98(),
-  kar2: makeKar98Two(),
   karscope: makeKar98Scoped(),
   mosin: makeMosin(),
 } as const;

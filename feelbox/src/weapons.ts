@@ -20,10 +20,10 @@ import {
 } from "./rifleModel";
 import { flashMesh } from "./muzzleFlash";
 
-export type RifleId = "kar" | "kar2" | "karscope" | "mosin";
+export type RifleId = "kar" | "karscope" | "mosin";
 
 export function isRifleId(id: string): id is RifleId {
-  return id === "kar" || id === "kar2" || id === "karscope" || id === "mosin";
+  return id === "kar" || id === "karscope" || id === "mosin";
 }
 
 export function isMauser(id: RifleId) {
@@ -33,7 +33,6 @@ export function isMauser(id: RifleId) {
 export function rifleFromWeapon(w: string): RifleId {
   if (w === "mosin") return "mosin";
   if (w === "karscope") return "karscope";
-  if (w === "kar2") return "kar2";
   return "kar";
 }
 
@@ -50,7 +49,6 @@ export type RifleSpec = {
 
 export const RIFLES: Record<RifleId, RifleSpec> = {
   kar: { name: "Kar98k", mag: 5, cycle: 0.74, adsFov: 52, adsSens: 0.38, glass: false },
-  kar2: { name: "Kar98k-2", mag: 5, cycle: 0.74, adsFov: 52, adsSens: 0.38, glass: false },
   karscope: { name: "Kar98k Scoped", mag: 5, cycle: 0.8, adsFov: 26, adsSens: 0.26, glass: true },
   mosin: { name: "Mosin", mag: 5, cycle: 0.9, adsFov: 40, adsSens: 0.42, glass: false },
 };
@@ -196,86 +194,6 @@ function karIronRearStock(root: THREE.Group) {
   ]);
 }
 
-/** Kar98k-2 irons are 60% of the stock leaf. */
-const KAR2_SIGHT = 0.6;
-
-/**
- * Kar98k-2: a small round U nested in a square hood. The two pieces share a
- * colour but not a sheen, so they read as separate if you look.
- */
-function karIronTwo(root: THREE.Group) {
-  const k = KAR2_SIGHT;
-  const earH = 26 * 1.85 * 0.6 * 0.5 * 0.65 * k;
-  const barW = 3 * k,
-    barH = earH * 0.7;
-  const cutW = barW * 5,
-    botW = cutW * 0.5,
-    topW = botW * 1.32;
-  const earThick = 13 * k + 1.2 * k - topW;
-  const bw = topW + earThick * 1.5;
-  const depth = 13.5;
-  const floorY = SIGHT - 5 - barH / 2;
-  const f = new Forge();
-  f.prism(sightBlack, leaf(bw, 11, earH, topW, botW, 1, 1.4), depth, 0.35);
-  const rear = sightPiece(root, f, [0, floorY, -REAR_D]);
-  Object.assign(rear.userData, {
-    karIronRear: true,
-    karIronNotchW: cutW * mm,
-    karIronTopW: topW * 2 * mm,
-    karIronOuterW: bw * 2 * mm,
-    karIronDepth: depth * mm,
-    karIronScale: k,
-  });
-
-  const nest = depth * 0.55,
-    outside = 22;
-  const hoodDepth = depth + outside - nest;
-  const hoodZ = -REAR_D - (nest + outside) / 2;
-  const hoodH = earH * 1.55 * 0.95;
-  const hw = (bw + 13 * k) * 1.1,
-    nw = (topW + 1.2 * k) * 1.22,
-    ch = 2.2 * k;
-  const floor = 5 - barH * 0.3;
-  const g = new Forge();
-  g.prism(
-    sightBlack,
-    [[-hw, -11], [hw, -11], [hw, hoodH - ch], [hw - ch, hoodH], [nw, hoodH], [nw, floor], [-nw, floor], [-nw, hoodH], [-hw + ch, hoodH], [-hw, hoodH - ch]],
-    hoodDepth,
-    0.3,
-  );
-  g.warp((v) => {
-    // Ears slope away in front of the sighting face.
-    const k = THREE.MathUtils.smoothstep(-v.z, 0, hoodDepth * 0.42);
-    if (v.y > 1) v.y = 1 + (v.y - 1) * (1 - 0.5 * k);
-    else v.x *= 1 - 0.12 * k;
-  });
-  const hood = sightPiece(root, g, [0, floorY, hoodZ], 0.8);
-  Object.assign(hood.userData, {
-    karIronForeU: true,
-    karIronDepth: hoodDepth * mm,
-    karIronOuterW: hw * 2 * mm,
-    karIronHoleW: nw * 2 * mm,
-    karIronChamfer: ch * mm,
-    karIronNotchFloor: floor * mm,
-    karIronScale: k,
-  });
-
-  const b = new Forge();
-  b.box(sightBlack, [0, 0, 0], [barW, barH, 6], 0.08);
-  const barZ = hoodZ - hoodDepth / 2 + 3;
-  const bar = sightPiece(root, b, [0, SIGHT - barH / 2, barZ]);
-  bar.userData.karPoiBar = true;
-  // The true front blade hides exactly behind the bar.
-  const w = new Forge();
-  w.box(sightBlack, [0, 0, 0], [2.4, 6, 3], 0.12);
-  sightPiece(root, w, [0, SIGHT - 3.4, -FRONT_D]).userData.karIronFront = true;
-  dots(root, "sight-radium", [
-    [[0, SIGHT - 1.05, barZ + 3], 0.52, 0.5],
-    [[-(nw + hw) / 2, floorY + hoodH - 2.1, hoodZ + hoodDepth / 2], 0.5, 0.16],
-    [[(nw + hw) / 2, floorY + hoodH - 2.1, hoodZ + hoodDepth / 2], 0.5, 0.16],
-  ]);
-}
-
 function makeBolt(root: THREE.Group, id: RifleId) {
   const bolt = new THREE.Group();
   bolt.position.set(0, BORE * mm, BOLT_HOME * mm);
@@ -317,11 +235,6 @@ export function makeKar98(): RifleView {
   return assemble("kar", new THREE.Vector3(0, -SIGHT * mm, -0.15), karIronRearStock);
 }
 
-/** Late-war laminate with the two-piece U iron. Same ADS pose as stock Kar. */
-export function makeKar98Two(): RifleView {
-  return assemble("kar2", new THREE.Vector3(0, -SIGHT * mm, -0.15), karIronTwo);
-}
-
 /** Third-person held Kar: the iron viewmodel, not a stub or scoped glass. */
 export function makeWorldKar() {
   return worldGun(makeKar98());
@@ -329,7 +242,7 @@ export function makeWorldKar() {
 
 /** Any of the rifles, as it looks lying on the ground. */
 export function makeWorldGun(id: RifleId) {
-  return worldGun(id === "mosin" ? makeMosin() : id === "kar2" ? makeKar98Two() : id === "karscope" ? makeKar98Scoped() : makeKar98());
+  return worldGun(id === "mosin" ? makeMosin() : id === "karscope" ? makeKar98Scoped() : makeKar98());
 }
 
 function worldGun(view: RifleView) {

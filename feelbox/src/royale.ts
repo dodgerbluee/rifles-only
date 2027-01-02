@@ -32,11 +32,11 @@ export const inReach = (b: Spot, q: Spot, r: number, colliders: Aabb[]) =>
 
 export type ItemKind = RifleId | "ammo" | "plate" | "med" | NadeKind;
 export type Item = { id: number; kind: ItemKind; n: number; x: number; y: number; z: number };
-export const GUNS: RifleId[] = ["kar", "kar2", "mosin", "karscope"];
+export const GUNS: RifleId[] = ["kar", "mosin", "karscope"];
 export const isGun = (k: string): k is RifleId => (GUNS as string[]).includes(k);
-export const ITEM_KINDS: ItemKind[] = ["kar", "kar2", "mosin", "karscope", "ammo", "plate", "med", "smoke", "frag", "stun", "flash"];
+export const ITEM_KINDS: ItemKind[] = ["kar", "mosin", "karscope", "ammo", "plate", "med", "smoke", "frag", "stun", "flash"];
 export const ITEM_NAME: Record<ItemKind, string> = {
-  kar: "Kar98k", kar2: "Kar98k-2", mosin: "Mosin", karscope: "Scoped Kar98k", ammo: "Rounds", plate: "Armour plate", med: "Bandage", smoke: "Smoke", frag: "Grenade", stun: "Stun", flash: "Flash",
+  kar: "Kar98k", mosin: "Mosin", karscope: "Scoped Kar98k", ammo: "Rounds", plate: "Armour plate", med: "Bandage", smoke: "Smoke", frag: "Grenade", stun: "Stun", flash: "Flash",
 };
 
 /** What somebody is doing with their hands. */
@@ -88,7 +88,7 @@ const pick = <T>(list: readonly (readonly [T, number])[], rnd: Rnd): T => {
 /** Four in five boxes have a rifle. Every box has something for staying alive. */
 export function rollBox(rnd: Rnd): { kind: ItemKind; n: number }[] {
   const out: { kind: ItemKind; n: number }[] = [];
-  if (rnd() < 0.8) out.push({ kind: pick([["kar", 32], ["kar2", 22], ["mosin", 28], ["karscope", 18]] as const, rnd), n: 5 });
+  if (rnd() < 0.8) out.push({ kind: pick([["kar", 54], ["mosin", 28], ["karscope", 18]] as const, rnd), n: 5 });
   out.push({ kind: "ammo", n: 5 + Math.floor(rnd() * 3) * 5 });
   out.push(rnd() < 0.68 ? { kind: "plate", n: rnd() < 0.35 ? 2 : 1 } : { kind: "med", n: 1 });
   if (rnd() < 0.5) out.push({ kind: pick([["frag", 34], ["smoke", 28], ["stun", 18], ["flash", 16], ["med", 30]] as const, rnd), n: 1 });

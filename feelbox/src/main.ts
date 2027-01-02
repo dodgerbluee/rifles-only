@@ -216,7 +216,6 @@ import {
 } from "./replay";
 import {
   makeKar98,
-  makeKar98Two,
   makeKar98Scoped,
   makeMosin,
   makeRightArm,
@@ -3033,7 +3032,6 @@ lightViewmodels();
 
 const rifles = {
   kar: makeKar98(),
-  kar2: makeKar98Two(),
   karscope: makeKar98Scoped(),
   mosin: makeMosin(),
 } as const;
