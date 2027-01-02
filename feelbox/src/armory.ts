@@ -12,7 +12,7 @@ import { makeBomb } from "./bomb";
 import { supportGlove } from "./hands";
 import { makeKnifeVariant, KNIFE_KINDS } from "./knife-variants";
 import { packLook, resolveLook, applyLookChoice, DEFAULT_LOOK, LOOK_SLOTS } from "./look";
-import { buildPawn, poseStance, stepWalk, type Stance } from "./pawn";
+import { animatePawn, buildPawn, holdAim, kickPawn, poseStance, stepWalk, type Stance } from "./pawn";
 import { studioEnvironment, studioLights } from "./studioLight";
 import {
   RIFLES,
@@ -192,6 +192,7 @@ if (view === "hip" || view === "ads") {
   const d = num("dist", 3);
   const face = q.get("face") ?? "front";
   const n = num("n", 4);
+  const actors: THREE.Group[] = [];
   const stance = (q.get("stance") ?? "stand") as Stance;
   const slot = q.get("slot");
   const opts = LOOK_SLOTS.find((s) => s.key === slot)?.options;
@@ -208,8 +209,47 @@ if (view === "hip" || view === "ads") {
       stepWalk(root, 0, true);
     }
     poseStance(root, stance);
+    holdAim(root, num("aim", 0));
     scene.add(root);
+    actors.push(root);
     if (!i) info.push(`soldier ${count(root)}`);
+  }
+  // &act=run|walk|strafe|back|turn|die|shoot&at=seconds plays a motion to that moment. Without `at` it loops.
+  const act = q.get("act");
+  if (act) {
+    const speed = num("speed", act === "run" ? 5.8 : act === "walk" ? 1.6 : 3);
+    const home = actors.map((a) => ({ x: a.position.x, yaw: a.rotation.y }));
+    const way = act === "strafe" ? Math.PI / 2 : act === "back" ? Math.PI : 0;
+    const play = (t: number, dt: number) =>
+      actors.forEach((a, i) => {
+        const h = home[i]!;
+        const moving = ["run", "walk", "strafe", "back"].includes(act);
+        if (act === "turn") a.rotation.y = h.yaw + Math.sin(t * 1.6) * 1.5;
+        const course = h.yaw + way;
+        if (moving) {
+          a.position.x -= Math.sin(course) * speed * dt;
+          a.position.z -= Math.cos(course) * speed * dt;
+        }
+        if (act === "shoot" && Math.floor(t / 1.5) !== Math.floor((t - dt) / 1.5)) kickPawn(a);
+        animatePawn(a, dt, { stance: act === "die" && t % 3 > 0.5 + i * num("lag", 0) ? "down" : stance, aim: num("aim", 0) > 0 || act === "shoot", pitch: num("look", 0) });
+      });
+    const keep = new THREE.Vector3();
+    const follow = () => {
+      // The treadmill: the camera rides along.
+      keep.copy(actors[0]!.position);
+      camera.position.x += keep.x - last.x;
+      camera.position.z += keep.z - last.z;
+      last.copy(keep);
+    };
+    const last = actors[0]!.position.clone();
+    let clock = 0;
+    const step = () => {
+      clock += 1 / 60;
+      play(clock, 1 / 60);
+      follow();
+    };
+    if (q.has("at")) queueMicrotask(() => { for (let i = 0; i < num("at", 1) * 60; i++) step(); });
+    else animate = step;
   }
   camera.position.set(0, num("ey", 1.5), 0);
   camera.fov = num("fov", 50);

@@ -24,6 +24,9 @@ function wz(obj: THREE.Object3D) {
   return obj.getWorldPosition(new THREE.Vector3()).z;
 }
 
+/** Soldiers stand with one foot back, so measure each boot from its own ankle. */
+const ankle = (knee: THREE.Object3D) => knee.localToWorld(new THREE.Vector3(0, -0.36, 0)).z;
+
 const root = new THREE.Group();
 const parts = buildPawn(root, "ember", 1);
 const walk = parts.walk;
@@ -37,8 +40,8 @@ const lBoot = boot(walk.lKnee, 1);
 const rBoot = boot(walk.rKnee, -1);
 root.updateMatrixWorld(true);
 
-check("toes sit in front of the left hip (-Z)", wz(lBoot) < wz(walk.lHip), `boot=${wz(lBoot).toFixed(3)} hip=${wz(walk.lHip).toFixed(3)}`);
-check("toes sit in front of the right hip (-Z)", wz(rBoot) < wz(walk.rHip), `boot=${wz(rBoot).toFixed(3)} hip=${wz(walk.rHip).toFixed(3)}`);
+check("toes sit in front of the left ankle (-Z)", wz(lBoot) < ankle(walk.lKnee), `boot=${wz(lBoot).toFixed(3)} ankle=${ankle(walk.lKnee).toFixed(3)}`);
+check("toes sit in front of the right ankle (-Z)", wz(rBoot) < ankle(walk.rKnee), `boot=${wz(rBoot).toFixed(3)} ankle=${ankle(walk.rKnee).toFixed(3)}`);
 
 root.userData.gait = Math.PI / 2;
 stepWalk(root, 0, true);

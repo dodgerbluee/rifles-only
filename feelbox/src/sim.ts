@@ -44,6 +44,8 @@ import {
   restorePawnHead,
   spawnBot,
   updateBots,
+  botEye,
+  hearShot,
   type Bot,
   type BotSkill,
 } from "./bots";
@@ -460,7 +462,7 @@ export function createSim(opts?: {
   }
 
   function crouchIds() {
-    return [...remotes.values()].filter((r) => r.crouch).map((r) => r.slotId);
+    return [...[...remotes.values()].filter((r) => r.crouch).map((r) => r.slotId), ...bots.filter((b) => b.crouch).map((b) => b.id)];
   }
 
   function gunDmg(head: boolean) {
@@ -620,6 +622,12 @@ export function createSim(opts?: {
     pendingShots.push({ id, x: from.x, y: from.y, z: from.z, tx: from.x + dir.x * dist, ty: from.y + dir.y * dist, tz: from.z + dir.z * dist, flesh });
   }
 
+  function botThrow(b: Bot, kind: NadeKind, dir: THREE.Vector3, power: number) {
+    if (isCowed(b.id)) return;
+    noteNadeThrow(credit(b.id), kind);
+    throwSmoke(scene, new THREE.Vector3(b.x, b.y + 1.5, b.z), dir, power, kind, b.id);
+  }
+
   function botShoot(from: THREE.Vector3, dir: THREE.Vector3, _target: { id: number; team: string }, shooterId: number) {
     if (isCowed(shooterId)) return;
     interruptPlant(match, shooterId);
@@ -660,6 +668,7 @@ export function createSim(opts?: {
     r.lastFire = time;
     interruptPlant(match, r.slotId);
     noteShot(credit(r.slotId));
+    hearShot(bots, r.slotId, r.x, r.z, time);
     const worldHit = rayShot(origin, dir, 120, world.colliders);
     const flesh = shotPeople(origin, dir, worldHit, r.slotId);
     reportShot(r.slotId, origin, dir, worldHit?.dist ?? 80, flesh);
@@ -782,7 +791,7 @@ export function createSim(opts?: {
           id: b.id,
           team: b.team,
           x: b.x,
-          y: b.y + 1.5,
+          y: b.y + botEye(b),
           z: b.z,
           alive: b.hp > 0,
         })),
@@ -790,7 +799,7 @@ export function createSim(opts?: {
           id: r.slotId,
           team: r.team,
           x: r.x,
-          y: r.y + 1.5,
+          y: r.y + (r.prone ? 0.5 : r.crouch ? 1.05 : 1.5),
           z: r.z,
           alive: r.alive,
         })),
@@ -809,6 +818,7 @@ export function createSim(opts?: {
         smokeBlocksLos,
         [],
         botSkill,
+        botThrow,
       ).cutting;
 
       for (const r of remotes.values()) {
@@ -1095,7 +1105,7 @@ export function createSim(opts?: {
             alive: b.hp > 0,
             weapon: botRifle(b.id),
             ads: b.aim && b.stunUntil <= time && !isCowed(b.id),
-            crouch: false,
+            crouch: b.crouch,
             prone: false,
             stun: b.stunUntil > time,
             cow: isCowed(b.id),

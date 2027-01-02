@@ -273,10 +273,9 @@ const CAN: Hand = {
   thumb: [[28, 12, 41], [6, 24, 38], [-16, 26, 31], [-30, 21, 17]],
 };
 
-/** Both hands on a full-size rifle, coarse enough for a soldier at three metres. */
-export function soldierHands(f: Forge, back: number, cell = 5) {
-  f.at([0, 0, back], [0, 0, 0], () => glove(f, SUPPORT, cell, false));
-  glove(f, GRIP, cell, false);
+/** One glove closed on a full-size rifle, coarse enough for a soldier at three metres. */
+export function soldierHand(f: Forge, side: "left" | "right", cell = 5) {
+  glove(f, side === "left" ? SUPPORT : GRIP, cell, false);
 }
 /** Glove wrists in the rifle's frame, for posing a soldier's sleeves. */
 export const SOLDIER_WRIST = { left: SUPPORT.wrist, right: GRIP.wrist };

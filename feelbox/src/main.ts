@@ -14,7 +14,7 @@ import { nadeGeometry, nadeMesh } from "./nades";
 import { collideXZ, groundHeight, inSite, rayShot, rayWorld, spawnYaw, walkMove } from "./world";
 import { buildMap, MAPS, LAYOUT_SPECS, compileLayout, specForMap, type MapId } from "./maps";
 import { asLayoutSpec, buildingFloors, buildingHasRoof, buildingInterior, partitionFloors, RAMP_RISE, rampLow, rampRise, type LayoutSpec } from "./maps/layout";
-import { botTargets, createBots, despawnBot, HEAD_POP_RATE, hurtBot, popHead, popPawnHead, refillBotPawn, resetBots, restoreHead, restorePawnHead, spawnBot, updateBots, updateGore, type Bot } from "./bots";
+import { botEye, botTargets, createBots, hearShot, despawnBot, HEAD_POP_RATE, hurtBot, popHead, popPawnHead, refillBotPawn, resetBots, restoreHead, restorePawnHead, spawnBot, updateBots, updateGore, type Bot } from "./bots";
 import {
   hideDeath,
   hideDeathOverlay,
@@ -183,7 +183,7 @@ import {
   writeBrowserLibrary,
   type StudioLibrary,
 } from "./maps/studio-lib";
-import { buildPawn, pawnStyle, meshStyle, poseStance, setPawnCloth, setPawnHeldVisible, stepWalkFromPos, teamCloth, packLook, MESH_STYLES, parseMeshId } from "./pawn";
+import { animatePawn, buildPawn, kickPawn, pawnStyle, meshStyle, poseStance, setPawnCloth, setPawnHeldVisible, teamCloth, packLook, MESH_STYLES, parseMeshId } from "./pawn";
 import { clearPodium, framePodiumView, mountPodium, podiumCam, podiumLookAt, unframePodiumView } from "./podium";
 import { pickBodyVictim, pawnHitMeshes, remoteTargets, meleeTarget, type LiveBody } from "./combat";
 import {
@@ -3904,6 +3904,7 @@ function liveRemotes(): LiveBody[] {
 function crouchIds() {
   const ids: number[] = [];
   for (const r of remotes.values()) if (r.crouch) ids.push(r.slotId);
+  for (const b of bots) if (b.crouch) ids.push(b.id);
   if (crouch) ids.push(actorId());
   return ids;
 }
@@ -4463,6 +4464,7 @@ function tryFire() {
   mag -= 1;
   plantBroke = true;
   interruptPlant(match, actorId());
+  hearShot(bots, actorId(), px, pz, time);
   const rec = tuning.recoil;
   if (RIFLES[rifleKind].glass) {
     const adsMul = ads ? 0.9 : 1;
@@ -4755,6 +4757,7 @@ function tickKillCam(dt: number) {
   killCam.playT += dt;
   const sampled = sampleTape(tape, killCam.playT);
   viewFx = { nades: sampled.nades, clouds: sampled.clouds };
+  stepTape(killCam.playT);
   applyReel(sampled.poses, killCam.killerId, false);
   if (killCam.playT >= killCam.endT) stopKillCam();
 }
@@ -4897,6 +4900,7 @@ function stopReel() {
 function applyViewSample(t: number, viewId: number, snap: boolean) {
   const sampled = sampleTape(tape, t);
   viewFx = { nades: sampled.nades, clouds: sampled.clouds };
+  stepTape(t);
   applyReel(sampled.poses, viewId, snap);
 }
 
@@ -4943,14 +4947,26 @@ function tickReel(dt: number) {
   if (reel.playT >= reel.endT) stopReel();
 }
 
+/** Playback runs at its own pace, so a pawn moves by the tape's clock rather than the frame's. */
+let tapeStep = 0;
+let tapeAt = 0;
+function stepTape(t: number) {
+  tapeStep = Math.max(0, t - tapeAt);
+  tapeAt = t;
+}
+function animateTape(root: THREE.Group, p: Pose) {
+  const stance = !p.alive ? "down" : p.eye < 0.9 ? "prone" : p.eye < 1.35 ? "crouch" : "stand";
+  if (p.flash) kickPawn(root);
+  animatePawn(root, tapeStep, { stance, aim: p.ads, pitch: p.pitch });
+}
+
 function poseTapePawn(root: THREE.Group, p: Pose, viewId: number) {
   const show = reelWorldPawnVisible(p.id, viewId);
   root.visible = show;
   root.position.set(p.x, p.y, p.z);
   root.rotation.order = "YXZ";
   root.rotation.y = p.yaw;
-  poseStance(root, p.alive ? "stand" : "down");
-  stepWalkFromPos(root, p.x, p.z, p.alive);
+  animateTape(root, p);
   setPawnHeldVisible(root, show && isRifleId(p.weapon));
 }
 
@@ -4999,8 +5015,7 @@ function applyReel(poses: Map<number, Pose>, mvpId: number, _snap: boolean) {
     ghost.position.set(you.x, you.y, you.z);
     ghost.rotation.order = "YXZ";
     ghost.rotation.y = you.yaw;
-    poseStance(ghost, you.alive ? "stand" : "down");
-    stepWalkFromPos(ghost, you.x, you.z, you.alive);
+    animateTape(ghost, you);
     setPawnHeldVisible(ghost, isRifleId(you.weapon));
   } else ghost.visible = false;
   hideViewSubject(mvpId);
@@ -5675,7 +5690,7 @@ function frame(now: number) {
       id: b.id,
       team: b.team,
       x: b.x,
-      y: b.y + 1.5,
+      y: b.y + botEye(b),
       z: b.z,
       alive: b.hp > 0 && b.id !== possessId,
     })),
@@ -5702,6 +5717,7 @@ function frame(now: number) {
       smokeBlocksLos,
       skipAi(),
       rules.botSkill,
+      (b, kind, dir, power) => throwSmoke(scene, new THREE.Vector3(b.x, b.y + 1.5, b.z), dir, power, kind, b.id),
     ).cutting;
   }
 
@@ -5929,6 +5945,8 @@ function frame(now: number) {
       for (const pop of lastSnap.pops ?? []) applyNadePop(pop, true);
       for (const s of lastSnap.shots ?? []) {
         if (s.id === me?.id) continue;
+        const shooter = clientPawns.get(s.id);
+        if (shooter) kickPawn(shooter);
         seeShot(new THREE.Vector3(s.x, s.y, s.z), new THREE.Vector3(s.tx, s.ty, s.tz), s.flesh);
       }
       for (const id of lastSnap.headPops ?? []) {

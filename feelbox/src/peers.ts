@@ -21,7 +21,7 @@ import {
   sampleInterp,
   type PoseSample,
 } from "./netFeel";
-import { buildPawn, parseLook, parseSkin, packLook, looksEqual, resolveLook, poseStance, stepWalk, stepWalkFromPos, type Appearance, type PawnSkin } from "./pawn";
+import { buildPawn, parseLook, parseSkin, packLook, looksEqual, resolveLook, animatePawn, flinchPawn, type Appearance, type PawnSkin } from "./pawn";
 import { fullNades, type NadeBag } from "./smoke";
 
 export {
@@ -334,8 +334,7 @@ export function tickRemote(r: Remote, dt: number, time: number, world: World, fr
   if (!r.alive || froze) {
     r.root.position.set(r.x, r.y, r.z);
     r.root.rotation.y = r.yaw;
-    stepWalkFromPos(r.root, r.x, r.z, false);
-    poseStance(r.root, stance);
+    animatePawn(r.root, dt, { stance, pitch: r.pitch });
     return;
   }
   const height = r.prone ? 0.55 : r.crouch ? 1.2 : 1.78;
@@ -392,8 +391,7 @@ export function tickRemote(r: Remote, dt: number, time: number, world: World, fr
   }
   r.root.position.set(r.x, r.y, r.z);
   r.root.rotation.y = r.yaw;
-  stepWalkFromPos(r.root, r.x, r.z, grounded && len > 0);
-  poseStance(r.root, stance);
+  animatePawn(r.root, dt, { stance, aim: r.ads, pitch: r.pitch });
 }
 
 export function fillAbsentSlots(match: Match, pawns: Pawn[], remotes?: Map<number, Remote>) {
@@ -491,7 +489,7 @@ export function buildSnapshot(
         alive: b.hp > 0,
         weapon: "kar",
         ads: b.aim && b.stunUntil <= now,
-        crouch: false,
+        crouch: b.crouch,
         prone: false,
         stun: b.stunUntil > now,
         nades: { ...b.nades },
@@ -718,9 +716,9 @@ export function syncClientPawns(
       g.rotation.y = pose.yaw;
     }
     const stance = !p.alive ? "down" : p.prone ? "prone" : p.crouch ? "crouch" : "stand";
-    const speed = Number(g.userData.walkSpeed) || 0;
-    stepWalk(g, speed * dt, p.alive && speed > 0.4 && stance === "stand");
-    poseStance(g, stance);
+    if (p.alive && p.hp < Number(g.userData.hp ?? p.hp)) flinchPawn(g);
+    g.userData.hp = p.hp;
+    animatePawn(g, dt, { stance, aim: p.ads, pitch: p.pitch });
   }
   for (const [id, g] of store) {
     if (seen.has(id)) continue;

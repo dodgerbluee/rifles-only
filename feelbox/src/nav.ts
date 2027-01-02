@@ -30,6 +30,12 @@ type Spot = {
   /** Brushing a wall costs a little, so routes keep to the open. */
   tight: number;
   links: { to: Spot; w: number }[] | null;
+  /** One search's working: which search, best cost so far, where from, settled, and taste. */
+  seen: number;
+  cost: number;
+  came: Spot | null;
+  done: boolean;
+  liking: number;
 };
 
 type Grid = {
@@ -37,6 +43,9 @@ type Grid = {
   bounds: Bounds;
   cells: Map<number, Spot[]>;
   near: Map<number, Aabb[]>;
+  /** The same, reaching as far as one smoothed leg of a path. */
+  leg: Map<number, Aabb[]>;
+  search: number;
   count: number;
 };
 
@@ -67,25 +76,27 @@ const BIN = 4;
 
 function gridOf(colliders: Aabb[], bounds: Bounds): Grid {
   let g = grids.get(colliders);
-  if (!g) grids.set(colliders, (g = { colliders, bounds, cells: new Map(), near: new Map(), count: 0 }));
+  if (!g) grids.set(colliders, (g = { colliders, bounds, cells: new Map(), near: new Map(), leg: new Map(), search: 0, count: 0 }));
   return g;
 }
 
 /** Colliders that can matter within a couple of metres of here. */
-function around(g: Grid, x: number, z: number) {
+function around(g: Grid, x: number, z: number, bins = g.near, pad = 1.6) {
   const bx = Math.floor(x / BIN);
   const bz = Math.floor(z / BIN);
   const k = key(bx, bz);
-  let list = g.near.get(k);
+  let list = bins.get(k);
   if (!list) {
-    const pad = 1.6;
     list = g.colliders.filter(
       (b) => b.max.x > bx * BIN - pad && b.min.x < (bx + 1) * BIN + pad && b.max.z > bz * BIN - pad && b.min.z < (bz + 1) * BIN + pad,
     );
-    g.near.set(k, list);
+    bins.set(k, list);
   }
   return list;
 }
+
+const LEG = 2.6;
+const aroundLeg = (g: Grid, p: THREE.Vector3) => around(g, p.x, p.z, g.leg, LEG + 1);
 
 /** Where your feet end up once you stop: standing in a flight of stairs lifts you onto it. */
 export function settle(colliders: Aabb[], x: number, z: number, fromY: number) {
@@ -124,7 +135,9 @@ function spotAt(g: Grid, ix: number, iz: number, fromY: number): Spot | null {
   const wide = collideXZ(boxes, x, z, R + 0.2, y + 0.08, y + 1.7);
   // An open edge beside you: fine to use, better to keep off.
   const edge = [[0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]].some(([dx, dz]) => groundHeight(boxes, x + dx!, z + dz!, 0.05, y) < y - 0.9);
-  const spot: Spot = { id: g.count++, ix, iz, x, y, z, tight: (Math.hypot(wide.x - x, wide.z - z) > 0.02 ? 6 : 0) + (edge ? 14 : 0), links: null };
+  // Only a shoulder is on it: the side of a flight, where you slip off. Keep to the treads.
+  if (groundHeight(boxes, x, z, 0.05, y) < y - 1) return null;
+  const spot: Spot = { id: g.count++, ix, iz, x, y, z, tight: (Math.hypot(wide.x - x, wide.z - z) > 0.02 ? 6 : 0) + (edge ? 14 : 0), links: null, seen: 0, cost: 0, came: null, done: false, liking: 1 };
   floors.push(spot);
   return spot;
 }
@@ -188,17 +201,45 @@ function snapSpot(g: Grid, p: THREE.Vector3) {
   return best;
 }
 
+export function pathLength(path: THREE.Vector3[]) {
+  let d = 0;
+  for (let i = 1; i < path.length; i++) d += path[i]!.distanceTo(path[i - 1]!);
+  return d;
+}
+
 export function snapWalk(colliders: Aabb[], p: THREE.Vector3, bounds: Bounds) {
   const s = snapSpot(gridOf(colliders, bounds), p);
   return s ? new THREE.Vector3(s.x, s.y, s.z) : null;
 }
 
-/** Shortest walk between two points, stairs and upper floors included. */
+/** How much longer than its length a walker finds a patch of ground, from 0. */
+export type Taste = (x: number, z: number) => number;
+
+/** Likes some streets and dislikes others, the same way every time for one seed. */
+export function tasteFor(seed: number, strength = 0.9): Taste {
+  const at = (i: number, k: number) => {
+    const s = Math.sin(i * 127.1 + k * 311.7 + seed * 74.7) * 43758.5453;
+    return s - Math.floor(s);
+  };
+  return (x, z) => {
+    const u = x / 7,
+      v = z / 7;
+    const i = Math.floor(u),
+      k = Math.floor(v);
+    const a = u - i,
+      b = v - k;
+    const n = (at(i, k) * (1 - a) + at(i + 1, k) * a) * (1 - b) + (at(i, k + 1) * (1 - a) + at(i + 1, k + 1) * a) * b;
+    return Math.max(0, n - 0.3) * 2 * strength;
+  };
+}
+
+/** Shortest walk between two points, stairs and upper floors included. `taste` bends it. */
 export function walkPath(
   colliders: Aabb[],
   bounds: Bounds,
   from: THREE.Vector3,
   to: THREE.Vector3,
+  taste?: Taste,
 ): THREE.Vector3[] | null {
   const g = gridOf(colliders, bounds);
   const start = snapSpot(g, from);
@@ -207,9 +248,18 @@ export function walkPath(
   const at = (s: Spot) => new THREE.Vector3(s.x, s.y, s.z);
   if (start === goal) return [at(start), at(goal)];
 
-  const cost = new Map<Spot, number>([[start, 0]]);
-  const came = new Map<Spot, Spot>();
-  const closed = new Set<Spot>();
+  // Scratch for this search lives on the spots, stamped so the last one's is ignored.
+  const run = ++g.search;
+  const open = (s: Spot, cost: number, came: Spot | null) => {
+    if (s.seen !== run) {
+      s.seen = run;
+      s.done = false;
+      s.liking = taste ? 1 + taste(s.x, s.z) : 1;
+    }
+    s.cost = cost;
+    s.came = came;
+  };
+  open(start, 0, null);
   const heur = (s: Spot) => {
     const dx = Math.abs(s.ix - goal.ix);
     const dz = Math.abs(s.iz - goal.iz);
@@ -247,39 +297,41 @@ export function walkPath(
   let found = false;
   while (heap.length) {
     const cur = pop();
-    if (closed.has(cur)) continue;
-    closed.add(cur);
+    if (cur.done) continue;
+    cur.done = true;
     if (cur === goal) {
       found = true;
       break;
     }
-    const base = cost.get(cur)!;
     for (const { to: next, w } of linksOf(g, cur)) {
-      if (closed.has(next)) continue;
-      const c = base + w;
-      if (c >= (cost.get(next) ?? 1e15)) continue;
-      cost.set(next, c);
-      came.set(next, cur);
+      const known = next.seen === run;
+      if (known && next.done) continue;
+      if (!known) open(next, Infinity, null);
+      const c = cur.cost + w * next.liking;
+      if (c >= next.cost) continue;
+      next.cost = c;
+      next.came = cur;
       push([c + heur(next), next]);
     }
   }
   if (!found) return null;
   const raw: THREE.Vector3[] = [];
-  for (let s: Spot | undefined = goal; s; s = came.get(s)) raw.push(at(s));
-  return simplify(colliders, raw.reverse());
+  for (let s: Spot | null = goal; s; s = s.came) raw.push(at(s));
+  return simplify(g, raw.reverse());
 }
 
-function simplify(colliders: Aabb[], pts: THREE.Vector3[]) {
+function simplify(g: Grid, pts: THREE.Vector3[]) {
   if (pts.length <= 2) return pts;
   const out = [pts[0]!];
   let i = 0;
   while (i < pts.length - 1) {
     let best = i + 1;
-    for (let j = pts.length - 1; j > i + 1; j--) {
+    // Cells are far enough apart that no leg spans more than a handful.
+    for (let j = Math.min(pts.length - 1, i + 8); j > i + 1; j--) {
       const a = pts[i]!;
       const b = pts[j]!;
-      if (Math.hypot(b.x - a.x, b.z - a.z) > 2.6) continue;
-      if (Math.abs(a.y - b.y) < 0.9 && clearWalk(colliders, a.x, a.z, a.y, b.x, b.z)) {
+      if (Math.hypot(b.x - a.x, b.z - a.z) > LEG) continue;
+      if (Math.abs(a.y - b.y) < 0.35 && clearWalk(aroundLeg(g, a), a.x, a.z, a.y, b.x, b.z)) {
         best = j;
         break;
       }
@@ -290,18 +342,18 @@ function simplify(colliders: Aabb[], pts: THREE.Vector3[]) {
   return out;
 }
 
-export function stitchPath(colliders: Aabb[], bounds: Bounds, pts: THREE.Vector3[]) {
+export function stitchPath(colliders: Aabb[], bounds: Bounds, pts: THREE.Vector3[], taste?: Taste) {
   if (!pts.length) return [];
   const out: THREE.Vector3[] = [pts[0]!.clone()];
   for (let i = 1; i < pts.length; i++) {
     const a = out[out.length - 1]!;
     const b = pts[i]!;
     const hop = Math.hypot(b.x - a.x, b.z - a.z);
-    if (hop <= 2.6 && Math.abs(a.y - b.y) < 0.9 && clearWalk(colliders, a.x, a.z, a.y, b.x, b.z)) {
+    if (hop <= LEG && Math.abs(a.y - b.y) < 0.9 && clearWalk(aroundLeg(gridOf(colliders, bounds), a), a.x, a.z, a.y, b.x, b.z)) {
       if (hop > 0.7) out.push(b.clone());
       continue;
     }
-    const via = walkPath(colliders, bounds, a, b);
+    const via = walkPath(colliders, bounds, a, b, taste);
     if (via && via.length >= 2) {
       for (const p of via.slice(1)) {
         const last = out[out.length - 1]!;

@@ -10,6 +10,15 @@ import { createMatch } from "../src/match.ts";
 import { buildMap, MAPS, type MapId } from "../src/maps/index.ts";
 import { groundHeight, inSite, walkMove, type World } from "../src/world.ts";
 
+// Plans differ every round, so pin the dice. SEED=n tries another set, MAP=cut one map.
+let dice = Number(process.env.SEED ?? 1) * 7919;
+Math.random = () => {
+  dice = (dice + 0x6d2b79f5) | 0;
+  let t = Math.imul(dice ^ (dice >>> 15), 1 | dice);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
 let failed = 0;
 function check(name: string, ok: boolean, extra = "") {
   if (!ok) failed += 1;
@@ -28,7 +37,7 @@ function walkTo(colliders: World["colliders"], from: THREE.Vector3, to: THREE.Ve
     const dx = to.x - x;
     const dz = to.z - z;
     const len = Math.hypot(dx, dz);
-    if (len < 0.1) break;
+    if (len < 0.02) break; // Any farther off and a heel can still be on the ledge.
     const step = Math.min(len, 0.1);
     const floor = groundHeight(colliders, x, z, R, y);
     const n = walkMove(colliders, { x, y, z }, (dx / len) * step, (dz / len) * step, R, 1.7, true);
@@ -77,7 +86,8 @@ function runMap(id: MapId) {
         continue;
       }
       const d = Math.hypot(b.x - before[j]!.x, b.z - before[j]!.z);
-      if (d < 0.02) pin[j] += 1 / 30;
+      // Waiting for a teammate to get clear is not being stuck.
+      if (d < 0.02 && t >= b.pauseUntil) pin[j] += 1 / 30;
     }
   }
 
@@ -100,7 +110,7 @@ function runMap(id: MapId) {
   check(`${id}: bot routes are walkable`, gap.length === 0, `gaps=${gap.length}`);
 }
 
-for (const m of MAPS) runMap(m.id);
+for (const m of MAPS) if (!process.env.MAP || process.env.MAP === m.id) runMap(m.id);
 
 if (failed) {
   console.error(`\n${failed} case(s) failed`);

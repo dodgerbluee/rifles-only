@@ -157,6 +157,13 @@ export function smokeCoverage(x: number, y: number, z: number) {
   return Math.max(0, Math.min(1, best));
 }
 
+function launch(dir: THREE.Vector3, power: number) {
+  const p = Math.max(0, Math.min(1, power));
+  const vel = dir.clone().normalize().multiplyScalar(7.5 + p * 16);
+  vel.y += 1.8 + p * 4.4;
+  return vel;
+}
+
 export function throwSmoke(
   scene: THREE.Scene,
   origin: THREE.Vector3,
@@ -168,11 +175,7 @@ export function throwSmoke(
   const mesh = makeNadeMesh(kind);
   mesh.position.copy(origin);
   scene.add(mesh);
-  const p = Math.max(0, Math.min(1, power));
-  const vel = dir.clone().normalize();
-  vel.multiplyScalar(7.5 + p * 16);
-  vel.y += 1.8 + p * 4.4;
-  nades.push({ mesh, pos: origin.clone(), vel, fuse: 99, kind, settled: false, air: 0, throwerId });
+  nades.push({ mesh, pos: origin.clone(), vel: launch(dir, power), fuse: 99, kind, settled: false, air: 0, throwerId });
 }
 
 export function dropSmoke(scene: THREE.Scene, origin: THREE.Vector3, kind: NadeKind = "smoke", throwerId?: number) {
@@ -404,6 +407,13 @@ function stepNade(n: Nade, dt: number, colliders: Aabb[]) {
     n.vel.z *= 0.55;
     if (n.vel.length() < 1.2) markSettled(n);
   }
+}
+
+/** Where a throw would come to rest, by the same steps the real one takes. */
+export function traceThrow(origin: THREE.Vector3, dir: THREE.Vector3, power: number, colliders: Aabb[]) {
+  const n: Nade = { mesh: undefined as never, pos: origin.clone(), vel: launch(dir, power), fuse: 99, kind: "frag", settled: false, air: 0 };
+  while (!n.settled) stepNade(n, 1 / 60, colliders);
+  return n.pos;
 }
 
 function segHitsSphere(
