@@ -52,7 +52,7 @@ export const REEL: Shot[] = [
   { map: "harbor", secs: 4.8, pov: { at: [15.5, -17.5], foes: [[16.1, -9.6, 13.4, -10.8], [8.5, -8.5, 10.6, -8.5]] }, line: "Work the bolt." },
   { map: "cut", secs: 3.8, from: [36, 2, -14], to: [30, 3, -11], look: [-8, 7, 12], fov: 62, title: "The Cut" },
   { map: "parish", secs: 4.4, title: "Parish" },
-  { map: "wharf", secs: 5.6, from: [-14, 1.5, 2], to: [-12.4, 1.8, 0.9], look: [5, 2.6, -9], fov: 58, line: "Cut it, or run.", blast: [2.4, [1.5, 0.3, -4.5]] },
+  { map: "wharf", secs: 5.6, from: [-5.6, 1.5, -12.6], to: [-4.2, 1.8, -12], look: [10, 2.4, -14], fov: 58, line: "Cut it, or run.", blast: [2.4, [6.4, 0.3, -9.4]] },
 ];
 
 const TITLE: Shot = { map: "wharf", secs: 1e9, from: [-41, 1.7, 7.5], look: [-6, 4.6, 5], fov: 52 };

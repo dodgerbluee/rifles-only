@@ -43,7 +43,7 @@ if (only && only !== "yard") {
 }
 
 // Nobody should be in the other side's sights before taking a step.
-for (const id of ["bastion", "sawmill"] as const) {
+for (const id of ["wharf", "bastion", "sawmill"] as const) {
   const w = buildMap(new THREE.Scene(), id);
   let seen = 0;
   for (const a of w.plantSpawns) for (const b of w.watchSpawns) if (hasLos(a.x, 1.6, a.z, b.x, 1.6, b.z, w.colliders)) seen += 1;

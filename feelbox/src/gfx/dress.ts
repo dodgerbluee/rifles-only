@@ -119,7 +119,8 @@ export function dressMap(scene: THREE.Scene, world: World, mood: Mood) {
       continue;
     }
     // Sheet roofs nobody can stand on become pitched ones.
-    if (q.kind === "metal" && q.h < 0.2 && Math.min(q.w, q.d) > 6 && !walkable(q)) {
+    const lid = mood.skyline === "docks" && q.kind === "wood" && top > 5.5;
+    if ((q.kind === "metal" || lid) && q.h < 0.2 && Math.min(q.w, q.d) > 6 && (lid || !walkable(q))) {
       const alongX = q.w >= q.d;
       b.gable("metal", q.x, top - 0.1, q.z, q.w + 0.9, q.d + 0.9, Math.min(q.w, q.d) * 0.24, alongX);
       b.box("wood", q.x, q.y, q.z, q.w, q.h, q.d);

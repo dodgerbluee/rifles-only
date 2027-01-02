@@ -1,6 +1,6 @@
 import { finishMap } from "./finish";
 import * as THREE from "three";
-import { buildWorld, type World } from "../world";
+import type { World } from "../world";
 import { buildCove, COVE_SPEC } from "./cove";
 import { buildHarbor, HARBOR_SPEC } from "./harbor";
 import { buildParish, PARISH_SPEC } from "./parish";
@@ -9,7 +9,7 @@ import { buildSiding, SIDING_SPEC } from "./siding";
 import { buildDust2, DUST2_SPEC } from "./dust2";
 import { buildBastion, BASTION_SPEC } from "./bastion";
 import { buildSawmill, SAWMILL_SPEC } from "./sawmill";
-import { WHARF_SPEC } from "./wharf";
+import { buildWharf, WHARF_SPEC } from "./wharf";
 import type { MapId } from "./kit";
 import type { LayoutSpec } from "./layout";
 
@@ -49,7 +49,7 @@ function buildBase(scene: THREE.Scene, id: MapId): World {
   if (id === "dust2") return buildDust2(scene);
   if (id === "bastion") return buildBastion(scene);
   if (id === "sawmill") return buildSawmill(scene);
-  return buildWorld(scene);
+  return buildWharf(scene);
 }
 
 export { buildCove, COVE_SPEC } from "./cove";
@@ -62,5 +62,5 @@ export { SIDING_SPEC } from "./siding";
 export { DUST2_SPEC, buildDust2 } from "./dust2";
 export { BASTION_SPEC, buildBastion } from "./bastion";
 export { SAWMILL_SPEC, buildSawmill } from "./sawmill";
-export { WHARF_SPEC } from "./wharf";
+export { WHARF_SPEC, buildWharf } from "./wharf";
 export { blankSpec, type ToolId } from "./studio";

@@ -8,7 +8,7 @@ A browser shooter with rifles only, for you and your friends, on your own server
 
 - **Last Wire**, five against five: Ember plants the Wire, Stone cuts it or holds the clock. First to six rounds, sides swap after five.
 - Bots fill the empty seats. A player who joins takes a bot's place.
-- Seven maps that rotate, and a map studio to draw your own.
+- Nine maps that rotate, and a map studio to draw your own.
 - Accounts keep a name, a look and a career record.
 - Runs in a desktop browser with a mouse and keyboard. Nothing to install for players.
 

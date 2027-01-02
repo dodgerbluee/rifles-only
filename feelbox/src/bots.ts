@@ -1105,7 +1105,8 @@ function moveTo(b: Bot, goal: THREE.Vector3, dt: number, colliders: Aabb[], time
 
 function followRouteThenMove(b: Bot, goal: THREE.Vector3, dt: number, colliders: Aabb[], time: number, world: World) {
   const end = b.path[b.path.length - 1] ?? goal;
-  if (Math.hypot(end.x - b.x, end.z - b.z) > 0.9) {
+  // Passing under a post upstairs is not being there: the way up is still ahead.
+  if (Math.hypot(end.x - b.x, end.z - b.z) > 0.9 || Math.abs(end.y - b.y) > 1.2) {
     roam(b, dt, colliders, time, world);
     return;
   }

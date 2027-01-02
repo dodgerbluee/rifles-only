@@ -169,6 +169,8 @@ export type LayoutSpec = {
   theme: ThemeId;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   wallH?: number;
+  /** Outer walls that stand lower or higher than the rest. */
+  wallHs?: Partial<Record<DoorWall, number>>;
   /** Ground and outer wall, where the theme's own will not do. */
   ground?: Surface;
   rim?: Surface;
@@ -709,16 +711,17 @@ export function compileLayout(scene: THREE.Scene, spec: LayoutSpec, opts?: { cla
 
   const lot: XzRect = { x: cx, z: cz, w: gw + 6, d: gd + 6 };
   const rim = kit.mat(spec.rim ?? theme.wall, 20, 6);
-  wallAlongX(kit, maxZ, minX, maxX, 0, H, rim, []);
-  wallAlongX(kit, minZ, minX, maxX, 0, H, rim, []);
-  wallAlongZ(kit, maxX, minZ, maxZ, 0, H, rim, []);
-  wallAlongZ(kit, minX, minZ, maxZ, 0, H, rim, []);
+  const rimH = (w: DoorWall) => spec.wallHs?.[w] ?? H;
+  wallAlongX(kit, maxZ, minX, maxX, 0, rimH("n"), rim, []);
+  wallAlongX(kit, minZ, minX, maxX, 0, rimH("s"), rim, []);
+  wallAlongZ(kit, maxX, minZ, maxZ, 0, rimH("e"), rim, []);
+  wallAlongZ(kit, minX, minZ, maxZ, 0, rimH("w"), rim, []);
 
   // A wall low enough to see over still has to keep people in.
-  if (H < 5.5) {
-    for (const [x, z, w, d] of [[cx, maxZ, gw, T], [cx, minZ, gw, T], [maxX, cz, T, gd], [minX, cz, T, gd]] as const) {
-      kit.colliders.push({ min: new THREE.Vector3(x - w / 2, H, z - d / 2), max: new THREE.Vector3(x + w / 2, H + 8, z + d / 2), walk: false, shot: false });
-    }
+  for (const [side, x, z, w, d] of [["n", cx, maxZ, gw, T], ["s", cx, minZ, gw, T], ["e", maxX, cz, T, gd], ["w", minX, cz, T, gd]] as const) {
+    const h = rimH(side);
+    if (h >= 5.5) continue;
+    kit.colliders.push({ min: new THREE.Vector3(x - w / 2, h, z - d / 2), max: new THREE.Vector3(x + w / 2, h + 8, z + d / 2), walk: false, shot: false });
   }
 
   const buildings = spec.buildings ?? [];
