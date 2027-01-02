@@ -26,19 +26,17 @@ function check(name: string, ok: boolean, extra = "") {
 const DT = 1 / 30;
 const clear = () => false;
 
-for (const id of ["wharf", "parish", "dust2"] as const) {
+for (const id of ["wharf", "parish", "dust2", "cut", "dday"] as const) {
   const world = buildMap(new THREE.Scene(), id);
   const bots = createBots(new THREE.Scene(), world, createMatch({ claimLocal: false, freezeTime: 0 }));
   let trailing = 0,
     moving = 0;
-  const sites = new Set<string>();
   const routes = new Set<string>();
   const ROUNDS = 8;
   for (let round = 1; round <= ROUNDS; round++) {
     const match = createMatch({ claimLocal: false, freezeTime: 0 });
     match.phase = "live";
     match.round = round;
-    sites.add(planFor(match).site);
     resetBots(bots, world, match);
     for (let t = 0; t < 25; t += DT) {
       const was = bots.map((b) => [b.x, b.z] as const);
@@ -62,7 +60,18 @@ for (const id of ["wharf", "parish", "dust2"] as const) {
   const share = trailing / moving;
   check(`${id}: bots do not walk in single file`, share < 0.16, `${(share * 100).toFixed(0)}% of the time`);
   check(`${id}: the same bot plays rounds differently`, routes.size >= 3, `${routes.size} places after 10 s in ${ROUNDS} rounds`);
-  check(`${id}: both sites get attacked`, sites.size === 2);
+}
+
+// Each round is a coin toss, so count enough of them to tell fair from lucky.
+{
+  const ROUNDS = 60;
+  let loft = 0;
+  for (let round = 1; round <= ROUNDS; round++) {
+    const match = createMatch({ claimLocal: false, freezeTime: 0 });
+    match.round = round;
+    if (planFor(match).site === "loft") loft++;
+  }
+  check("both sites get attacked", loft > ROUNDS * 0.25 && loft < ROUNDS * 0.75, `A in ${loft} of ${ROUNDS} rounds`);
 }
 
 // --- Senses, on open ground.

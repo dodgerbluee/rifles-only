@@ -52,7 +52,6 @@ import {
   aimGround,
 } from "../src/maps/studio.ts";
 import { addVersion, emptyLibrary, revertVersion, seedCatalog, writeActive } from "../src/maps/studio-lib.ts";
-import { SIDING_SPEC } from "../src/maps/siding.ts";
 import { HARBOR_SPEC } from "../src/maps/harbor.ts";
 import { LAYOUT_SPECS } from "../src/maps/index.ts";
 import { groundHeight, inSite, sitePads } from "../src/world.ts";
@@ -683,7 +682,7 @@ check(
 );
 
 const catalog = seedCatalog(emptyLibrary(blankSpec()), LAYOUT_SPECS);
-for (const id of ["wharf", "harbor", "cove", "parish", "cut", "siding", "dust2", "bastion", "sawmill"] as const) {
+for (const id of ["wharf", "harbor", "cove", "parish", "cut", "dday", "dust2", "bastion", "sawmill"] as const) {
   check(`${id} is in the studio catalog`, catalog.docs.some((d) => d.id === id));
 }
 for (const spec of LAYOUT_SPECS) {

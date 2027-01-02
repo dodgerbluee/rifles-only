@@ -46,11 +46,11 @@ export type Theatre = {
 export const REEL: Shot[] = [
   { map: "wharf", secs: 5, muster: true, from: [-41.5, 1.5, 6.4], to: [-38.5, 1.8, 7], look: [-4, 3.4, 5], fov: 56, title: "Last Wire", line: "Ember carries the Wire. Stone holds the ground." },
   { map: "wharf", secs: 4.8, pov: { at: [-41.5, 1], foes: [[-33.7, 2.5, -35.6, 4.8], [-34.6, 10.1, -34, 8.1]] }, line: "Five rounds in the rifle." },
-  { map: "siding", secs: 3.8, from: [-29, 1.5, -1], to: [-25, 1.8, -1], look: [4, 6, 8], fov: 64, title: "Siding" },
-  { map: "siding", secs: 4.2, line: "One life in the round." },
+  { map: "dday", secs: 3.8, from: [-9, 2.2, -33], to: [-7, 2.6, -28], look: [-14, 8, 8], fov: 62, title: "D-Day" },
+  { map: "dday", secs: 4.2, line: "One life in the round." },
   { map: "harbor", secs: 3.8, from: [-31, 1.6, -17], to: [-26, 1.8, -15], look: [4, 3, 0], fov: 62, title: "Harbor" },
   { map: "harbor", secs: 4.8, pov: { at: [15.5, -17.5], foes: [[16.1, -9.6, 13.4, -10.8], [8.5, -8.5, 10.6, -8.5]] }, line: "Work the bolt." },
-  { map: "cut", secs: 3.8, from: [36, 2, -14], to: [30, 3, -11], look: [-8, 7, 12], fov: 62, title: "The Cut" },
+  { map: "cut", secs: 3.8, from: [31, 11, 13], to: [27, 11.4, 13], look: [-8, 8, 18], fov: 62, title: "The Cut" },
   { map: "parish", secs: 4.4, title: "Parish" },
   { map: "wharf", secs: 5.6, from: [-5.6, 1.5, -12.6], to: [-4.2, 1.8, -12], look: [10, 2.4, -14], fov: 58, line: "Cut it, or run.", blast: [2.4, [6.4, 0.3, -9.4]] },
 ];

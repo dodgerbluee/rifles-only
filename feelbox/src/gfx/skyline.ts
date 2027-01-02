@@ -22,7 +22,7 @@ export function skyline(b: Build, world: World, mood: Mood) {
     }
   };
   // Land beyond the lot.
-  const kind = mood.snow > 0 ? "snow" : mood.skyline === "desert" || mood.skyline === "quarry" ? "sand" : mood.skyline === "forest" ? "grass" : "asphalt";
+  const kind = mood.snow > 0 ? "snow" : mood.skyline === "desert" || mood.skyline === "dunes" || mood.skyline === "beach" ? "sand" : mood.skyline === "forest" ? "grass" : "asphalt";
   const y = -0.45;
   const sea = mood.skyline === "coast";
   if (sea) b.box("paint", cx, -7, cz, 900, 0.2, 900, 0x0d4a63);
@@ -146,25 +146,71 @@ export function skyline(b: Build, world: World, mood: Mood) {
       });
       break;
     }
-    case "quarry":
-      // Stepped benches: each ring of the cut is set further back and higher.
-      ring(34, 2.5, 3, (x, z, r, _a, i) => b.box("rock", x, 5.5 + hash(i) * 1.5, z, 13, 13 + r * 3, 13, undefined, r * 2.6, (r - 0.5) * 0.16, (hash(i, 8) - 0.5) * 0.14));
-      ring(34, 14, 6, (x, z, r, _a, i) => b.box("rock", x, 10 + hash(i, 2) * 3, z, 17, 22 + r * 7, 17, undefined, r * 3.1, (r - 0.5) * 0.2, (hash(i, 9) - 0.5) * 0.2));
-      ring(26, 34, 12, (x, z, r) => hill(x, z, 24, 26 + r * 12, 0x7d5840));
-      gantry(cx - hx * 0.3, maxZ + 19, 26, false, 0x6d4a22);
+    case "dunes":
+      // Dunes to the edge of sight, and a few mesas standing in the haze.
+      ring(22, 52, 26, (x, z, r) => b.ball("sand", x, -4, z, 34 + r * 16, 11 + r * 8, 26 + r * 14));
+      ring(18, 110, 40, (x, z, r) => b.ball("sand", x, -6, z, 50 + r * 20, 20 + r * 12, 44));
+      ring(9, 150, 70, (x, z, r, a, i) => {
+        const h = 34 + r * 26;
+        const w = 20 + hash(i, 5) * 20;
+        b.cyl("paint", [x, h * 0.5, z], [x, h, z], w * 1.06, 0xa8704a, w, 11);
+        b.cyl("paint", [x, h * 0.46, z], [x, h * 0.5, z], w * 1.12, 0x8a5638, w * 1.12, 11);
+        b.cyl("paint", [x, 0, z], [x, h * 0.46, z], w * 1.9, 0xb98459, w * 1.12, 11);
+        if (i % 2) b.cyl("paint", [x + w * 1.7, 0, z + a], [x + w * 1.7, h * 0.7, z + a], w * 0.4, 0xa8704a, w * 0.24, 8);
+      });
       break;
-    case "rail":
-      ring(76, 8, 32, (x, z, r) => fir(x, z, 9 + r * 11));
-      ring(9, 7, 10, (x, z, r, _a, i) => block(x, z, 13 + r * 8, 8 + hash(i, 9) * 5, 9, 0x2c2e36, mood.lit * 0.8));
-      ring(26, 96, 34, (x, z, r) => b.cyl("paint", [x, -4, z], [x + r * 6, 16 + r * 22, z], 46 + r * 22, 0x33414f, 1.5, 7));
-      for (const s of [-1, 1]) {
-        const x = cx + s * hx * 0.6;
-        const z = maxZ + 11;
-        for (const [dx, dz] of [[-1.4, -1.4], [1.4, -1.4], [-1.4, 1.4], [1.4, 1.4]] as const) b.cyl("paint", [x + dx, 0, z + dz], [x + dx * 0.5, 17, z + dz * 0.5], 0.12, 0x3b444a, 0.1, 6);
-        b.box("paint", x, 17.4, z, 4.4, 1.2, 0.5, 0x23292e);
-        for (let k = -1.6; k < 2; k += 1.06) b.ball("glow", x + k, 17.4, z - 0.3, 0.38, 0.38, 0.16, [13, 11, 8]);
+    case "beach": {
+      // The sea comes a little way up the sand.
+      const shore = minZ + 8;
+      b.box("paint", cx, 0.2, shore - 300, 900, 0.2, 600, 0x2f4348);
+      for (let i = 0; i < 90; i++) {
+        const row = i % 3;
+        b.box("paint", cx - 90 + hash(i, 1) * 180, 0.31 + row * 0.004, shore - 0.5 - row * 3.2 - hash(i, 2) * 1.2, 3 + hash(i, 3) * 6, 0.02, 0.22 + hash(i, 4) * 0.4, 0xa9b8ba, (hash(i, 5) - 0.5) * 0.16);
+      }
+      for (let i = 0; i < 240; i++) b.box("paint", cx + (hash(i, 6) - 0.5) * 420, 0.31, shore - 16 - hash(i, 7) * 260, 2 + hash(i, 8) * 7, 0.03, 0.35, 0x7f9296, (hash(i, 9) - 0.5) * 0.3);
+      // More boats on their way in.
+      const boat = (x: number, z: number, k: number) => {
+        b.box("paint", x, 1, z, 3.6 * k, 1.9 * k, 10 * k, 0x454f4c);
+        b.box("paint", x, 1.5, z + 5.1 * k, 3.3 * k, 2.3 * k, 0.2, 0x525d59, 0, -0.2);
+        b.box("paint", x, 2.2 * k, z - 3.6 * k, 2 * k, 1.4 * k, 1.8 * k, 0x3a4441);
+        b.box("paint", x, 0.33, z - 8 * k, 2.6, 0.04, 7 * k, 0xa3b2b4);
+      };
+      for (let i = 0; i < 13; i++) boat(cx - 100 + i * 16 + hash(i, 1) * 9, minZ - 12 - hash(i, 2) * 62, 1);
+      // Warships standing off, balloons over them.
+      for (const [x, z, k] of [[-120, -190, 1.25], [-38, -230, 1.5], [52, -205, 1.2], [132, -240, 1.6], [0, -330, 1.9], [-190, -300, 1.7]] as const) {
+        const hull_ = (dx: number, y: number, l: number, h: number, d: number, c: number) => b.box("paint", cx + x + dx * k, y * k, cz + z, l * k, h * k, d * k, c);
+        hull_(0, 2.4, 62, 5.6, 8, 0x3d484c);
+        hull_(-3, 7.4, 20, 4.6, 6, 0x4b575b);
+        hull_(-6, 11.6, 8, 4, 5, 0x4b575b);
+        hull_(8, 9.6, 3.4, 7, 3.4, 0x364044);
+        for (const t_ of [-21, 20]) {
+          hull_(t_, 6.6, 6, 2.2, 5, 0x465257);
+          hull_(t_ + Math.sign(t_) * 6, 7.2, 8, 0.5, 0.6, 0x2c3538);
+        }
+        b.cyl("paint", [cx + x - 6 * k, 12 * k, cz + z], [cx + x - 6 * k, 25 * k, cz + z], 0.4, 0x364044, 0.16, 6);
+        const [ux, uy, uz] = [cx + x + 20 * k, 62 + k * 14, cz + z - 8];
+        b.ball("paint", ux, uy, uz, 7, 3.3, 3.3, 0x6d777a);
+        for (const [fy, fz] of [[2.6, 0], [-1.6, 2.4], [-1.6, -2.4]] as const) b.ball("paint", ux - 6, uy + fy, uz + fz, 2.4, fy > 0 ? 1.9 : 0.9, fy > 0 ? 0.7 : 1.5, 0x656f72);
+        b.cyl("wire", [cx + x + 10 * k, 6, cz + z], [cx + x + 20 * k, 60 + k * 14, cz + z - 8], 0.05, 0x22282a, 0.05, 4);
+      }
+      // Inland: hedges, a village and its church.
+      ring(40, 40, 34, (x, z, r, a) => {
+        if (Math.cos(a) < 0.2) return;
+        const s = 3 + r * 2.4;
+        b.cyl("paint", [x, 5, z], [x, 7 + s * 1.1, z], 0.5, 0x2a2018, 0.34, 8);
+        for (let q = 0; q < 6; q++) b.ball("leaf", x + Math.cos(q * 1.1 + r * 6) * s * 0.6, 7 + s * (1.2 + 0.7 * hash(z, q)), z + Math.sin(q * 1.1 + r * 6) * s * 0.6, s * 0.6, s * 0.5, s * 0.6);
+      });
+      for (const s of [-1, 1]) for (let i = 0; i < 4; i++) b.ball("grass", cx + s * (hx + 62 + i * 42), -5, maxZ + 4 - i * 9, 44, 19 + i * 3, 46);
+      b.box("plaster", cx - 24, 16, maxZ + 62, 7, 26, 7);
+      b.cyl("paint", [cx - 24, 29, maxZ + 62], [cx - 24, 46, maxZ + 62], 4.8, 0x353640, 0.05, 8);
+      for (let i = 0; i < 7; i++) {
+        const x = cx - 52 + i * 15;
+        const z = maxZ + 52 + hash(i, 3) * 14;
+        b.box("plaster", x, 10, z, 9, 12, 7);
+        b.gable("paint", x, 16, z, 9.8, 7.8, 3.8, true, 0x3a2f33);
       }
       break;
+    }
     case "coast": {
       // The rock the fort stands on, surf round its foot.
       ring(64, 8.5, 3, (x, z, r, a, i) => {

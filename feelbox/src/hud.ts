@@ -1,5 +1,5 @@
 import type { World } from "./world";
-import { siteCentroid, siteOutlineEdges, sitePads } from "./world";
+import { aabbRampY, siteCentroid, siteOutlineEdges, sitePads } from "./world";
 import { actorTag, displayName, formatTime, plantingTeam, podiumSide, podiumWho, waitingForPlayers, type Match, type Team } from "./match";
 import { radarHeading, radarSize, worldToRadar } from "./radar";
 import { tuning } from "./tuning";
@@ -386,6 +386,21 @@ function fitMinimap(world: World) {
   };
   for (const b of world.colliders) {
     const h = b.max.y - b.min.y;
+    if (b.land) {
+      // High ground reads lighter, with a line every two metres.
+      const q = 1.5;
+      const at = (x: number, z: number) => aabbRampY(b, x, z);
+      const { minX, maxX, minZ, maxZ } = world.bounds;
+      for (let x = minX; x < maxX; x += q) {
+        for (let z = minZ; z < maxZ; z += q) {
+          const y = at(x + q / 2, z + q / 2);
+          const line = Math.floor(y / 2) !== Math.floor(at(x + q * 1.5, z + q / 2) / 2) || Math.floor(y / 2) !== Math.floor(at(x + q / 2, z + q * 1.5) / 2);
+          g.fillStyle = `rgba(${BONE}, ${Math.min(0.3, 0.015 + y * 0.022) + (line ? 0.1 : 0)})`;
+          block(x, Math.min(maxX, x + q), z, Math.min(maxZ, z + q));
+        }
+      }
+      continue;
+    }
     if (h <= 0.35 && b.walk && !b.ramp) continue;
     g.fillStyle = `rgba(${BONE}, ${b.ramp ? 0.16 : h > 1.4 ? 0.34 : 0.2})`;
     block(b.min.x, b.max.x, b.min.z, b.max.z);

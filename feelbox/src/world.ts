@@ -276,6 +276,8 @@ export type World = {
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   sites: Site[];
   placeName?: (x: number, z: number, y?: number) => string;
+  /** How far the ground goes on past the bounds. */
+  margin?: number;
 };
 
 
@@ -286,6 +288,8 @@ export const STEP_UP = 0.52;
 const WALK_SLAB = 0.4;
 
 function blocksXZ(b: Aabb, x: number, z: number, y0: number, y1: number) {
+  // Ground lifts you; it never pushes you sideways. Maps keep it gentle enough to walk.
+  if (b.land) return false;
   if (y1 < b.min.y || y0 > b.max.y) return false;
   if (b.ramp) {
     const ySurf = aabbRampY(b, x, z);
@@ -338,7 +342,12 @@ export function groundHeight(colliders: Aabb[], x: number, z: number, radius: nu
     if (!b.walk) continue;
     if (x + radius < b.min.x || x - radius > b.max.x || z + radius < b.min.z || z - radius > b.max.z)
       continue;
-    const top = b.ramp ? aabbRampY(b, x, z) : b.max.y;
+    const top = aabbRampY(b, x, z);
+    // Nobody is ever under the ground.
+    if (b.land && top > fromY) {
+      on = Math.max(on, top);
+      continue;
+    }
     if (top <= fromY + STEP_UP && top > fromY - 0.28) on = Math.max(on, top);
     else if (top < fromY - 0.28) below = Math.max(below, top);
   }

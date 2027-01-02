@@ -45,20 +45,17 @@ function walk3(
 
 const cut = buildMap(new THREE.Scene(), "cut");
 
-const pit = walk3(cut.colliders, -14.2, 4, 0, -1, 0, 48);
-check("Cut pit ramp climbs to the terrace", pit.peak >= 3, `y=${pit.peak.toFixed(2)} x=${pit.x.toFixed(1)}`);
-
-const rim = walk3(cut.colliders, -24.2, 8, 3.2, -1, 0, 48);
-check("Cut terrace ramp climbs to the rim", rim.peak >= 6, `y=${rim.peak.toFixed(2)} x=${rim.x.toFixed(1)}`);
+const tower = walk3(cut.colliders, 9.7, -27.6, 2.24, 0, 1, 16);
+check("Cut tower stairs climb to the top", tower.peak >= 5, `y=${tower.peak.toFixed(2)} z=${tower.z.toFixed(1)}`);
 
 // 60 and 30 frames a second, and the slowest frame with a knife out.
 for (const step of [0.0975, 0.195, 0.366]) {
-  const at = walk3(cut.colliders, -14.2, 4, 0, -1, 0, 24, step);
-  check(`Cut pit ramp holds you at ${step} m a frame`, at.y >= 3, `y=${at.y.toFixed(2)} x=${at.x.toFixed(1)}`);
+  const at = walk3(cut.colliders, 9.7, -27.6, 2.24, 0, 1, 16, step);
+  check(`Cut tower stairs hold you at ${step} m a frame`, at.y >= 5, `y=${at.y.toFixed(2)} z=${at.z.toFixed(1)}`);
 }
 
-const north = walk3(cut.colliders, 0, 26, 0, 0, 1, 40);
-check("Cut north wall still blocks", north.z < 32, `z=${north.z.toFixed(2)}`);
+const north = walk3(cut.colliders, 14, 28, 3, 0, 1, 60);
+check("Cut's edge still blocks", north.z < 34, `z=${north.z.toFixed(2)}`);
 
 const cove = buildMap(new THREE.Scene(), "cove");
 const dock = walk3(cove.colliders, -15.6, -16.2, 0, 0, 1, 30);
@@ -71,8 +68,8 @@ const garageLand = groundHeight(cove.colliders, 5.8, -13.2, R, 2.6);
 check("Depot garage stair landing is floored", garageLand >= 2.7, `y=${garageLand.toFixed(2)}`);
 
 const parish = buildMap(new THREE.Scene(), "parish");
-const chapel = walk3(parish.colliders, -22.4, -1.5, 0, 1, 0, 30);
-check("Parish climb is walkable", chapel.peak >= 2.4, `y=${chapel.peak.toFixed(2)}`);
+const gallery = walk3(parish.colliders, 7.8, 17.6, 0.04, -1, 0, 16);
+check("Parish gallery stairs are walkable", gallery.peak >= 2.8, `y=${gallery.peak.toFixed(2)}`);
 
 if (failed) {
   console.error(`\n${failed} case(s) failed`);

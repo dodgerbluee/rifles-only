@@ -1119,14 +1119,12 @@ function roam(b: Bot, dt: number, colliders: Aabb[], time: number, world: World)
     return;
   }
   const last = b.path[b.path.length - 1];
-  let target = b.path[b.wp] ?? last ?? b.spawn;
-  const dx = target.x - b.x;
-  const dz = target.z - b.z;
-  const len = Math.hypot(dx, dz);
-  if (reached(b, target, b.path[b.wp + 1], colliders)) {
-    if (b.wp < b.path.length - 1) b.wp += 1;
-    return;
-  } else if ((b.stuckT > 0.65 || stalled(b, target, dt) || wrongFloor(b, target)) && time > b.replanAt) {
+  // Straight on to the next point: stopping for a frame at each one shows as a stutter.
+  while (b.wp < b.path.length - 1 && reached(b, b.path[b.wp]!, b.path[b.wp + 1], colliders)) b.wp += 1;
+  const target = b.path[b.wp] ?? last ?? b.spawn;
+  const len = Math.hypot(target.x - b.x, target.z - b.z);
+  if (b.wp >= b.path.length - 1 && reached(b, target)) return;
+  if ((b.stuckT > 0.65 || stalled(b, target, dt) || wrongFloor(b, target)) && time > b.replanAt) {
     b.replanAt = time + 0.8;
     b.nearing.idle = 0;
     const here = snapWalk(colliders, new THREE.Vector3(b.x, b.y, b.z), world.bounds);
