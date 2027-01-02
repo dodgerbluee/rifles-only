@@ -7,6 +7,7 @@ A browser shooter with rifles only, for you and your friends, on your own server
 ## What it does
 
 - **Last Wire**, five against five: Ember plants the Wire, Stone cuts it or holds the clock. First to six rounds, sides swap after five.
+- **Battle royale** for twenty on the island of Skerry: jump with a knife, open boxes for rifles and armour plates, outlast the storm. An admin picks Skerry in the map list, or add `"skerry"` to the rotation.
 - Bots fill the empty seats. A player who joins takes a bot's place.
 - Nine maps that rotate, and a map studio to draw your own.
 - Accounts keep a name, a look and a career record.

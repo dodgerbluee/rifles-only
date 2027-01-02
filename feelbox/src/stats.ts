@@ -23,7 +23,7 @@ export type Line = {
 
 export type VsRound = { kills: number; deaths: number; damage: number };
 
-export type KillStatWay = "aimed" | "noscope" | "nade" | "knife" | "bomb" | "cow";
+export type KillStatWay = "aimed" | "noscope" | "nade" | "knife" | "bomb" | "cow" | "storm";
 
 export function emptyLine(): Line {
   return {

@@ -4,6 +4,7 @@
  */
 import { DEFAULT_LOOK, packLook } from "./look";
 import type { LayoutSpec } from "./maps/layout";
+import type { RoyaleSnap } from "./royale";
 import { RTT_MS, RTT_WAIT_MS, pushRtt } from "./netFeel";
 import { shouldSendInput, unpackSnap, type PackedSnap } from "./netWire";
 
@@ -82,7 +83,7 @@ export type WireSnap = {
   cutHold: number;
 };
 
-export type KillWay = "aimed" | "noscope" | "nade" | "knife" | "bomb" | "cow";
+export type KillWay = "aimed" | "noscope" | "nade" | "knife" | "bomb" | "cow" | "storm";
 
 export function killWayLabel(way?: KillWay, head = false) {
   if (head) return way === "aimed" ? "aimed headshot" : "headshot";
@@ -92,6 +93,7 @@ export function killWayLabel(way?: KillWay, head = false) {
   if (way === "knife") return "knife";
   if (way === "bomb") return "bomb";
   if (way === "cow") return "cow'd";
+  if (way === "storm") return "the storm";
   return "kill";
 }
 
@@ -127,6 +129,9 @@ const ICONS: Record<KillWay, string> = {
     `<rect x="4.6" y="8.2" width="10.8" height="7.4" rx="1.3" fill="none" stroke="currentColor" stroke-width="1.45"/>` +
       `<path d="M10 8.2V4.1M10 4.1l1.6-1.3" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>` +
       `<path d="M7.1 11.2h5.8M7.1 13.6h3.6" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>`,
+  ),
+  storm: svg(
+    `<path d="M3 5.2h14M5 8.4h10.4M7 11.6h6.4M8.6 14.8h3.2M9.6 17.6h1.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>`,
   ),
   cow: svg(
     `<path d="M5 8.5 3.2 5.2 6.4 6.8h7.2L16.8 5.2 15 8.5v5.2H5V8.5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>` +
@@ -201,7 +206,11 @@ export type ClientEvent =
     }
   | { kind: "shot"; ox: number; oy: number; oz: number; dx: number; dy: number; dz: number }
   | { kind: "melee"; ox: number; oy: number; oz: number; dx: number; dy: number; dz: number; bash?: boolean }
-  | { kind: "skipRecap" };
+  | { kind: "skipRecap" }
+  /** Battle royale: what the server keeps count of. */
+  | { kind: "reload" }
+  | { kind: "plate" }
+  | { kind: "heal" };
 
 export type NetEvent = ClientEvent & { peerId?: number };
 
@@ -230,6 +239,8 @@ export type Snapshot = {
   nextMap?: string;
   mapCustom?: boolean;
   endT?: number;
+  /** Present only while the match is a battle royale. */
+  royale?: RoyaleSnap;
 };
 
 export type ShotFx = { id: number; x: number; y: number; z: number; tx: number; ty: number; tz: number; flesh: boolean };

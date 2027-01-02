@@ -185,11 +185,14 @@ export function createSim(opts?: {
   highlights?: boolean;
   friendlyFire?: boolean;
   oneShot?: boolean;
+  /** The rotation has come to a map this game cannot play. */
+  onLeaveMode?: (mapId: string) => void;
+  isOurs?: (mapId: string) => boolean;
 }): Sim {
   const id = opts?.id ?? "default";
   const name = opts?.name ?? "Last Wire";
   const scene = new THREE.Scene();
-  const rotation = (opts?.rotation?.filter((m) => MAPS.some((x) => x.id === m)) ?? MAPS.map((m) => m.id)) as MapId[];
+  const rotation = (opts?.rotation?.filter((m) => MAPS.some((x) => x.id === m) || opts.isOurs?.(m) === false) ?? MAPS.map((m) => m.id)) as MapId[];
   let mapId: string = opts?.mapId && MAPS.some((m) => m.id === opts.mapId) ? opts.mapId : (rotation[0] ?? "wharf");
   let rotAt = Math.max(0, rotation.indexOf(mapId as MapId));
   let customSpec: LayoutSpec | null = null;
@@ -881,7 +884,8 @@ export function createSim(opts?: {
         skipRecap,
         onRotate: () => {
           const nxt = nextMapId();
-          if (nxt === mapId) restartRoom();
+          if (opts?.isOurs?.(nxt) === false) opts.onLeaveMode?.(nxt);
+          else if (nxt === mapId) restartRoom();
           else loadMap(nxt);
         },
       });

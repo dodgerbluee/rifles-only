@@ -112,7 +112,8 @@ export function stageMap(scene: THREE.Scene, world: World, theme?: string) {
   const R = Math.hypot(maxX - minX, maxZ - minZ) / 2 + 3;
   const d = sunDirection(m);
   sun.target.position.set(cx, 1, cz);
-  sun.position.set(cx + d[0] * 90, 1 + d[1] * 90, cz + d[2] * 90);
+  const off = Math.max(90, R);
+  sun.position.set(cx + d[0] * off, 1 + d[1] * off, cz + d[2] * off);
   sun.castShadow = true;
   const cam = sun.shadow.camera;
   cam.left = -R;
@@ -122,7 +123,7 @@ export function stageMap(scene: THREE.Scene, world: World, theme?: string) {
   cam.top = v;
   cam.bottom = -v;
   cam.near = 5;
-  cam.far = 200;
+  cam.far = off + 110;
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.075;
   sun.shadow.radius = 2.2;

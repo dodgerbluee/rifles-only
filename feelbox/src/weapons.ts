@@ -324,7 +324,15 @@ export function makeKar98Two(): RifleView {
 
 /** Third-person held Kar: the iron viewmodel, not a stub or scoped glass. */
 export function makeWorldKar() {
-  const view = makeKar98();
+  return worldGun(makeKar98());
+}
+
+/** Any of the rifles, as it looks lying on the ground. */
+export function makeWorldGun(id: RifleId) {
+  return worldGun(id === "mosin" ? makeMosin() : id === "kar2" ? makeKar98Two() : id === "karscope" ? makeKar98Scoped() : makeKar98());
+}
+
+function worldGun(view: RifleView) {
   view.flash.visible = false;
   view.clip.visible = false;
   for (const round of view.rounds) round.visible = false;

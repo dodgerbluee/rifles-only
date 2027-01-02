@@ -6,6 +6,7 @@
  * are poses + match clock. The lobby drops droppable snaps when a socket backs up.
  */
 import { SNAP_HZ, TICK_HZ } from "./netFeel";
+import { ACTS, AIRS, dropKit, GUNS, ITEM_KINDS, ROYALE_STAGES, type Item, type Kit, type RoyaleSnap } from "./royale";
 import type {
   KillFeedItem,
   Pawn,
@@ -42,6 +43,14 @@ export type PackedSnap = {
   h?: number[];
   s?: number[][];
   x?: [string, string, number, number, string];
+  /** Battle royale: the clockwork, kits that changed, and boxes and items as they come and go. */
+  r?: number[];
+  rk?: number[][];
+  ro?: number[];
+  ri?: number[][];
+  rx?: number[];
+  /** Everything is in this one; forget what came before. */
+  full?: 1;
 };
 
 export type WireBuf = {
@@ -49,10 +58,13 @@ export type WireBuf = {
   ident: Map<number, string>;
   feedSig: string;
   extraSig: string;
+  kits: Map<number, string>;
+  items: Map<number, string>;
+  opened: number;
 };
 
 export function createWireBuf(): WireBuf {
-  return { seq: 0, ident: new Map(), feedSig: "", extraSig: "" };
+  return { seq: 0, ident: new Map(), feedSig: "", extraSig: "", kits: new Map(), items: new Map(), opened: -1 };
 }
 
 export function wireKbps(bytes: number, hz: number, peers: number) {
@@ -265,6 +277,70 @@ function blankPawn(id: number): Pawn {
   };
 }
 
+function kitRow(id: number, k: Kit) {
+  const gun = (g: string | null) => (g ? idx(GUNS, g) : -1);
+  return [id, gun(k.guns[0]), gun(k.guns[1]), k.mags[0], k.mags[1], k.ammo, Math.ceil(k.armour), k.plates, k.meds, idx(ACTS, k.act), idx(AIRS, k.air), k.place];
+}
+function rowKit(r: number[]): Kit {
+  const gun = (i: number | undefined) => GUNS[i ?? -1] ?? null;
+  return { ...dropKit(), guns: [gun(r[1]), gun(r[2])], mags: [r[3] ?? 0, r[4] ?? 0], ammo: r[5] ?? 0, armour: r[6] ?? 0, plates: r[7] ?? 0, meds: r[8] ?? 0, act: ACTS[r[9] ?? 0] ?? "", air: AIRS[r[10] ?? 0] ?? "", place: r[11] ?? 0 };
+}
+const itemRow = (i: Item) => [i.id, idx(ITEM_KINDS, i.kind), i.n, q(i.x, 100), q(i.y, 100), q(i.z, 100)];
+
+function packRoyale(r: RoyaleSnap, out: PackedSnap, buf: WireBuf, full: boolean) {
+  const { zone: z, plane: p } = r;
+  out.r = [
+    idx(ROYALE_STAGES, r.stage), r.left, r.seats, r.winner,
+    q(z.x, 20), q(z.z, 20), q(z.r, 20), q(z.next.x, 20), q(z.next.z, 20), q(z.next.r, 20), z.stage, q(z.t, 20), z.closing ? 1 : 0,
+    ...(p ? [q(p.x, 50), q(p.z, 50), q(p.dx, 1000), q(p.dz, 1000)] : []),
+  ];
+  const kits: number[][] = [];
+  for (const [id, k] of Object.entries(r.kits)) {
+    const row = kitRow(Number(id), k);
+    const sig = row.join();
+    if (full || buf.kits.get(row[0]!) !== sig) kits.push(row);
+    buf.kits.set(row[0]!, sig);
+  }
+  if (kits.length) out.rk = kits;
+  const have = new Set(r.items.map((i) => i.id));
+  const items: number[][] = [];
+  for (const i of r.items) {
+    const row = itemRow(i);
+    const sig = row.join();
+    if (full || buf.items.get(i.id) !== sig) items.push(row);
+    buf.items.set(i.id, sig);
+  }
+  const gone = [...buf.items.keys()].filter((id) => !have.has(id));
+  for (const id of gone) buf.items.delete(id);
+  if (items.length || full) out.ri = items;
+  if (gone.length) out.rx = gone;
+  const boxes = r.opened.length;
+  if (full || boxes !== buf.opened) out.ro = r.opened;
+  buf.opened = boxes;
+  // A browser that misses one of these would show loot that is not there, so they are never dropped.
+  if (items.length || gone.length || kits.length || out.ro) out.u = 0;
+}
+
+function unpackRoyale(msg: PackedSnap, prev: RoyaleSnap | undefined): RoyaleSnap | undefined {
+  const r = msg.r;
+  if (!r) return undefined;
+  const whole = !!msg.ri && !!msg.ro && msg.full === 1;
+  const kits = { ...prev?.kits };
+  for (const row of msg.rk ?? []) kits[row[0]!] = rowKit(row);
+  const gone = new Set(msg.rx ?? []);
+  const fresh = (msg.ri ?? []).map((i): Item => ({ id: i[0] ?? 0, kind: ITEM_KINDS[i[1] ?? 0]!, n: i[2] ?? 1, x: i[3] ?? 0, y: i[4] ?? 0, z: i[5] ?? 0 }));
+  for (const i of fresh) gone.add(i.id);
+  const items = !msg.ri && !msg.rx ? (prev?.items ?? []) : [...(whole ? [] : (prev?.items ?? []).filter((i) => !gone.has(i.id))), ...fresh];
+  return {
+    stage: ROYALE_STAGES[r[0] ?? 0] ?? "wait", left: r[1] ?? 0, seats: r[2] ?? 0, winner: r[3] ?? -1,
+    zone: { x: r[4] ?? 0, z: r[5] ?? 0, r: r[6] ?? 0, next: { x: r[7] ?? 0, z: r[8] ?? 0, r: r[9] ?? 0 }, stage: r[10] ?? 0, t: r[11] ?? 0, closing: !!r[12] },
+    plane: r.length > 13 ? { x: r[13]!, z: r[14]!, dx: r[15]!, dz: r[16]! } : null,
+    opened: msg.ro ?? prev?.opened ?? [],
+    items,
+    kits,
+  };
+}
+
 export function packSnap(snap: Snapshot, buf: WireBuf, forceFull = false): PackedSnap {
   buf.seq += 1;
   const pops = snap.pops ?? [];
@@ -308,6 +384,15 @@ export function packSnap(snap: Snapshot, buf: WireBuf, forceFull = false): Packe
   if (full || eSig !== buf.extraSig) {
     packed.x = [snap.endText ?? "", snap.lastWinner ?? "", snap.mapCustom ? 1 : 0, snap.endT ?? 0, `${snap.mapId ?? ""}|${snap.nextMap ?? ""}`];
     buf.extraSig = eSig;
+  }
+  if (snap.royale) {
+    if (full) packed.full = 1;
+    packRoyale(snap.royale, packed, buf, full);
+  } else if (buf.kits.size || buf.opened >= 0) {
+    // Back to the bomb game: whatever comes next time has to be sent whole.
+    buf.kits.clear();
+    buf.items.clear();
+    buf.opened = -1;
   }
   return packed;
 }
@@ -394,6 +479,7 @@ export function unpackSnap(msg: PackedSnap, prev: Snapshot | null): Snapshot {
     nextMap: extra.nextMap,
     mapCustom: extra.mapCustom,
     endT: extra.endT,
+    royale: unpackRoyale(msg, prev?.royale),
   };
 }
 

@@ -9,11 +9,14 @@ import { drawStage, frontSlice, fx, initStage, lens, setPlumes, setQuality, tick
 import { finishMap } from "./maps/finish";
 import { Showreel } from "./showreel";
 import "./reel.css";
-import { stopBed, boltWork, explosion, farShot, ownShot, roundOver, setListener, setMix, snapPast, strike, weatherBed, wireArmed, wireDead, wireOpen, wireSetDown, wireSnip, wireTick, wireWind } from "./sound";
+import { chuteOpen, crateOpen, pickUp, plateHit, plateIn, setAloft, stopBed, boltWork, explosion, farShot, ownShot, roundOver, setListener, setMix, snapPast, strike, weatherBed, wireArmed, wireDead, wireOpen, wireSetDown, wireSnip, wireTick, wireWind } from "./sound";
 import { tintArms } from "./hands";
 import { nadeGeometry, nadeMesh } from "./nades";
 import { collideXZ, groundHeight, inSite, rayShot, rayWorld, spawnYaw, walkMove } from "./world";
-import { buildMap, MAPS, LAYOUT_SPECS, compileLayout, specForMap, type MapId } from "./maps";
+import { createRoyaleView } from "./royaleView";
+import { lootNote, paintKit, placeText, royaleClock, royaleTag, stormLine } from "./royaleHud";
+import { ACT_SECS, airStep, canHeal, canPlate, dropKit, gunSlot, inReach, isGun, ITEM_NAME, OPEN_REACH, outside, overIsland, PLANE_Y, TAKE_REACH, type Air, type ItemKind, type Kit, type RoyaleSnap } from "./royale";
+import { ALL_MAPS, buildMap, isRoyaleMap, MAPS, ROYALE_MAPS, LAYOUT_SPECS, compileLayout, specForMap, type MapId } from "./maps";
 import { asLayoutSpec, buildingFloors, buildingHasRoof, buildingInterior, partitionFloors, RAMP_RISE, rampLow, rampRise, type LayoutSpec } from "./maps/layout";
 import { botEye, botTargets, createBots, hearShot, despawnBot, HEAD_POP_RATE, hurtBot, popHead, popPawnHead, refillBotPawn, resetBots, restoreHead, restorePawnHead, spawnBot, updateBots, updateGore, type Bot } from "./bots";
 import {
@@ -23,6 +26,8 @@ import {
   holdScoreboard,
   paintNetMeter,
   renderScoreboard,
+  esc,
+  setBigNote,
   setCook,
   setRoundResult,
   setSpec,
@@ -33,6 +38,7 @@ import {
   tickBanners,
   updateHud,
   updateMatchHud,
+  type StormMap,
 } from "./hud";
 import {
   activeClouds,
@@ -258,7 +264,7 @@ import { accountKey, accountLook, closeLogin, closeRegister, endSession, isAdmin
 import { careerBoard, closeStatsPage, loadBoard, loadCareer, openStatsPage, paintStatsChrome, paintStatsPage, statsPageOpen, vsRecord } from "./career";
 import { createGameRenderer } from "./gl";
 import { refreshLobby, setIdentityHandlers, setJoinHandler, startLobby } from "./lobby";
-import { COW_SECS, connectNet, playWsUrl, serverGone, setNetName, setNetSkin, setNetLook, type NetHandle, type Snapshot } from "./net";
+import { COW_SECS, connectNet, playWsUrl, serverGone, setNetName, setNetSkin, setNetLook, type NetHandle, type Pawn, type Snapshot } from "./net";
 import {
   applyMatchSnap,
   buildSnapshot,
@@ -454,6 +460,234 @@ function idleNet(): NetHandle {
 }
 
 let net: NetHandle = idleNet();
+
+// ——— Battle royale ———
+const royale = createRoyaleView();
+scene.add(royale.root);
+const onRoyaleMap = () => isRoyaleMap(mapId) && !customSpec;
+/** How you are getting down, as far as this browser knows. */
+let air: Air = "";
+let landedAt = -9;
+/** Your kit as of the last snapshot, and which hand is on it. */
+let kit: Kit | null = null;
+let wasRoyale = false;
+let gunHand = 0;
+let actFrom = 0;
+let actWas: Kit["act"] = "";
+let boxesOpen = 0;
+let noteUntil = 0;
+let storming = false;
+
+/** There are no sides in a battle royale: you are one, and everybody else is the other. */
+function takeSides(snap: Snapshot): Snapshot {
+  if (!snap.royale) return snap;
+  const me = snap.pawns.find((p) => (p.netId ?? 0) === net.peerId)?.id ?? -1;
+  const side = (id: number): Team => (id === me ? "ember" : "stone");
+  return {
+    ...snap,
+    pawns: snap.pawns.map((p) => ({ ...p, team: side(p.id) })),
+    feed: snap.feed.map((k) => ({ ...k, killerTeam: side(k.killerId), victimTeam: side(k.victimId) })),
+  };
+}
+const handsTied = () => isCow(playerId) || air !== "" || (!!kit && kit.air !== "");
+const myKit = () => (kit && lastSnap?.royale ? kit : null);
+const near = (q: { x: number; y: number; z: number }, r: number) => inReach({ x: px, y: py, z: pz }, q, r, world.colliders);
+function boxInReach() {
+  const r = lastSnap?.royale;
+  if (!r || !world.loot) return -1;
+  const open = new Set(r.opened);
+  return world.loot.findIndex((q, i) => !open.has(i) && near(q, OPEN_REACH));
+}
+function gunInReach(k: Kit) {
+  if (!k.guns[0] || !k.guns[1]) return undefined;
+  const list = lastSnap?.royale?.items.filter((i) => isGun(i.kind) && gunSlot(k, i.kind) < 0 && near(i, TAKE_REACH)) ?? [];
+  return list.sort((a, b) => Math.hypot(a.x - px, a.z - pz) - Math.hypot(b.x - px, b.z - pz))[0];
+}
+
+/** Once per snapshot: take the server's word for what you are carrying, and say what changed. */
+function readKit(r: RoyaleSnap, me: Pawn) {
+  const now = r.kits[me.id];
+  if (!now) return;
+  const was = kit;
+  kit = now;
+  if (now.air === "plane") {
+    if (air !== "plane" && r.plane) {
+      // Board facing the way you are going, looking down at it.
+      yaw = Math.atan2(-r.plane.dx, -r.plane.dz);
+      pitch = -0.62;
+      setRoundResult(null);
+    }
+    air = "plane";
+  } else if (air === "plane") {
+    air = now.air;
+    [px, py, pz] = [me.x, me.y, me.z];
+    vy = -4;
+    predHist.length = 0;
+  } else if (now.air === "") {
+    if (air) landedAt = time;
+    air = "";
+  } else if (air === "" && time - landedAt > 1) air = now.air;
+  else if (now.air === "chute" && air === "fall") air = "chute";
+
+  if (r.opened.length > boxesOpen && boxesOpen >= 0) {
+    for (const i of r.opened.slice(boxesOpen)) {
+      const b = world.loot?.[i];
+      if (b && Math.hypot(b.x - px, b.z - pz) < 40) crateOpen(sound(), b.x, b.z);
+    }
+  }
+  boxesOpen = r.opened.length;
+  if (was && me.alive && was.air === now.air && inMatch()) {
+    let got = false;
+    const more = (kind: ItemKind, n: number) => {
+      if (n <= 0) return;
+      lootNote(kind, n);
+      got = true;
+    };
+    for (const g of now.guns) if (g && gunSlot(was, g) < 0) more(g, 1);
+    if (now.act !== "plate" && was.act !== "plate") more("plate", now.plates - was.plates);
+    more("med", now.meds - was.meds);
+    more("ammo", now.ammo - was.ammo);
+    if (got) pickUp(sound(), now.guns.some((g) => g && gunSlot(was, g) < 0));
+    if (now.armour > was.armour) plateIn(sound());
+    else if (now.armour < was.armour) {
+      plateHit(sound(), now.armour === 0);
+      lens.kick = Math.max(lens.kick, 0.4);
+    }
+  }
+  if (now.act !== actWas) {
+    actWas = now.act;
+    actFrom = time - now.actT;
+  }
+  // First rifle in an empty hand goes straight up.
+  const fresh = now.guns.findIndex((g) => g && (!was || gunSlot(was, g) < 0));
+  if (fresh >= 0 && (weapon === "knife" || (weapon === "rifle" && !now.guns.includes(rifleKind)))) holdGun(fresh, now);
+  else if (weapon === "rifle" && !now.guns.includes(rifleKind)) {
+    const any = now.guns.findIndex((g) => g);
+    if (any >= 0) holdGun(any, now);
+    else weapon = "knife";
+  }
+  const slot = gunSlot(now, rifleKind);
+  if (slot >= 0) {
+    gunHand = slot;
+    // Your own shots are counted here first; the server's number lands a moment later.
+    if (time - lastFire > 0.4 + net.pingMs / 1000 && reloading <= 0) mag = now.mags[slot]!;
+  } else mag = 0;
+  if (time - lastThrow > 0.4 + net.pingMs / 1000 && me.nades) nadeBag = { ...me.nades };
+  if (nadeBag[nadeKind] <= 0) {
+    const any = (["frag", "smoke", "stun", "flash"] as const).find((n) => nadeBag[n] > 0);
+    if (any && !throwHeld) {
+      nadeKind = any;
+      if (isNade(weapon)) weapon = any;
+      paintNadeView();
+    } else if (isNade(weapon) && throwT <= 0) weapon = now.guns[0] || now.guns[1] ? "rifle" : "knife";
+  }
+}
+
+function holdGun(slot: number, k: Kit) {
+  const g = k.guns[slot];
+  if (!g) return;
+  if (g !== rifleKind || weapon !== "rifle") reloading = 0;
+  weapon = "rifle";
+  rifleKind = g;
+  gunHand = slot;
+  mag = k.mags[slot]!;
+}
+
+/** Everything about the mode that is drawn or heard, once a frame. */
+function royaleFrame(dt: number) {
+  const r = lastSnap?.royale;
+  if (!r || !inMatchOrWatching()) {
+    if (!wasRoyale) return;
+    wasRoyale = false;
+    royale.hide();
+    paintKit(null, 0, false);
+    setAloft(sound(), 0, 0);
+    kit = null;
+    air = "";
+    boxesOpen = -1;
+    storming = false;
+    weapon = "rifle";
+    rifleKind = prefs.loadout.primary;
+    mag = magCap();
+    nadeBag = { ...NADE_MAX };
+    nadeKind = "smoke";
+    faceMap = true;
+    camera.near = 0.05;
+    camera.far = 420;
+    camera.updateProjectionMatrix();
+    return;
+  }
+  wasRoyale = true;
+  // From up there you can see the horizon, and there is nothing near your nose to clip.
+  const high = alive && air !== "";
+  if (high !== camera.far > 800 && !onJoinScreen()) {
+    camera.near = high ? 0.3 : 0.05;
+    camera.far = high ? 950 : 420;
+    camera.updateProjectionMatrix();
+  }
+  const chutes: { id: number; x: number; y: number; z: number; yaw: number }[] = [];
+  for (const p of lastSnap!.pawns) {
+    if (p.id === playerId && (p.netId ?? 0) === net.peerId) {
+      if (alive && air === "chute") chutes.push({ id: p.id, x: px, y: py, z: pz, yaw });
+      continue;
+    }
+    const g = clientPawns.get(p.id);
+    const a = r.kits[p.id]?.air ?? "";
+    if (!g) continue;
+    if (a === "plane") g.visible = false;
+    if (a === "chute" && p.alive) chutes.push({ id: p.id, x: g.position.x, y: g.position.y, z: g.position.z, yaw: g.rotation.y });
+    if (a === "fall") {
+      g.rotation.order = "YXZ";
+      g.rotation.x = -1.2;
+      g.userData.falling = true;
+    } else if (g.userData.falling) {
+      g.rotation.x = 0;
+      g.userData.falling = false;
+    }
+  }
+  royale.update({ snap: r, seq: snapSeq, world, dt, time, eye: camera.position, chutes });
+  storming = alive && !air && r.stage === "live" && outside(r.zone, px, pz);
+  paintKit(alive ? kit : (kit ?? dropKit()), weapon === "rifle" ? gunHand : -1, storming);
+  const far = r.plane ? Math.hypot(r.plane.x - camera.position.x, PLANE_Y - camera.position.y, r.plane.z - camera.position.z) : 999;
+  const wind = !alive ? 0 : air === "fall" ? 1 : air === "chute" ? 0.4 : storming ? 0.55 : 0;
+  const quiet = viewingTape() || match.phase === "matchover";
+  setAloft(sound(), quiet ? 0 : wind, quiet ? 0 : air === "plane" ? 1 : Math.max(0, 1 - far / 190) * 0.8);
+}
+const inMatchOrWatching = () => inMatch() || document.body.classList.contains("spectating");
+
+function royaleHud(r: RoyaleSnap) {
+  const k = kit;
+  let line = "";
+  let key: string | undefined;
+  let use = 0;
+  if (r.stage === "over") line = match.phase === "ending" ? `<span>${esc(match.endText)}</span>` : "";
+  else if (alive && k && !viewingTape()) {
+    if (air === "plane") {
+      if (r.plane && overIsland(r.plane, world.bounds, 12)) [key, line] = ["Space", "<span>Jump</span>"];
+      else line = "<span>Look down and pick a place to land</span>";
+    } else if (air) line = "<span>Steer with W A S D</span>";
+    else if (k.act) {
+      use = Math.max(0.03, (time - actFrom) / ACT_SECS[k.act]);
+      line = `<span>${k.act === "open" ? "Opening the box" : k.act === "plate" ? "Fitting a plate" : "Bandaging"}</span>`;
+    } else if (r.stage !== "wait") {
+      const gun = gunInReach(k);
+      if (boxInReach() >= 0) [key, line] = ["F", "<span>Hold to open the box</span>"];
+      else if (gun) [key, line] = ["F", `<span>Take the ${ITEM_NAME[gun.kind]}</span>`];
+      else if (storming) line = stormLine(r);
+      else if (canPlate(k) && k.armour === 0) [key, line] = ["X", "<span>Fit a plate</span>"];
+      else if (canHeal(k, hp) && hp <= 50) [key, line] = ["Z", "<span>Use a bandage</span>"];
+    }
+  } else if (!alive && !viewingTape() && k && k.place > r.seats) line = "<span>A game is under way. You are in the next one</span>";
+  return { tag: royaleTag(r), clock: royaleClock(r, match.timeLeft), line, key, use, closing: r.stage === "live" && r.zone.closing };
+}
+
+function stormMap(r: RoyaleSnap): StormMap {
+  const open = new Set(r.opened);
+  return {
+    zone: r.zone, next: r.zone.next, plane: r.plane, lost: alive && !air && Math.hypot(px - r.zone.next.x, pz - r.zone.next.z) > r.zone.next.r,
+    boxes: (world.loot ?? []).filter((b, i) => !open.has(i) && (air !== "" || r.stage === "wait" || Math.hypot(b.x - px, b.z - pz) < 32)),
+  };
+}
 const remotes = new Map<number, Remote>();
 const clientPawns = new Map<number, THREE.Group>();
 let lastSnap: Snapshot | null = null;
@@ -466,7 +700,7 @@ let refreshServers: () => Promise<void> = refreshLobby;
 
 function bindNet(handle: NetHandle) {
   handle.onSnapshot((snap) => {
-    lastSnap = snap;
+    lastSnap = takeSides(snap);
     snapSeq += 1;
     lastBeat = performance.now();
   });
@@ -795,13 +1029,16 @@ function paintJoin() {
     !menuUp && (document.body.classList.contains("choosing") || awaitingTeamPick());
   if (picking) document.body.classList.add("choosing", "joined");
   const ready = net.role === "client" && !connecting;
-  const teamStep = picking && joinStep === "team";
-  const gunStep = picking && joinStep === "guns";
+  const royal = onRoyaleMap() && ready;
+  const gunStep = picking && joinStep === "guns" && !royal;
+  const teamStep = picking && !gunStep;
+  const drop = document.querySelector<HTMLElement>("#join-royale");
+  if (drop) drop.hidden = !(teamStep && royal);
   const hideList = connecting || picking || rejected || document.body.classList.contains("joined");
   if (list) list.hidden = hideList;
   const table = document.querySelector<HTMLElement>(".server-table");
   if (table) table.hidden = hideList;
-  if (pick) pick.hidden = !teamStep;
+  if (pick) pick.hidden = !teamStep || royal;
   const guns = document.querySelector<HTMLElement>("#join-loadout");
   if (guns) guns.hidden = !gunStep;
   if (specBtn) {
@@ -815,7 +1052,8 @@ function paintJoin() {
   }
   if (panel) {
     panel.hidden = menuUp || (!picking && !connecting && !rejected);
-    panel.classList.toggle("pick", teamStep || (picking && connecting));
+    panel.classList.toggle("pick", !royal && (teamStep || (picking && connecting)));
+    panel.classList.toggle("royale", royal && teamStep);
     panel.classList.toggle("loadout", gunStep);
   }
   setGunPreviewVisible(!!gunStep);
@@ -1034,6 +1272,15 @@ function fillAdminMaps() {
     stock.append(o);
   }
   sel.append(stock);
+  const last = document.createElement("optgroup");
+  last.label = "Battle royale";
+  for (const m of ROYALE_MAPS) {
+    const o = document.createElement("option");
+    o.value = m.id;
+    o.textContent = m.title;
+    last.append(o);
+  }
+  sel.append(last);
   const mine = document.createElement("optgroup");
   mine.label = "Studio";
   const seen = new Set<string>();
@@ -1231,7 +1478,7 @@ function loadMap(id: string, force = false, spec?: LayoutSpec | null) {
     paintMapPick();
     return;
   }
-  if (!MAPS.some((m) => m.id === id)) {
+  if (!ALL_MAPS.some((m) => m.id === id)) {
     paintMapPick();
     return;
   }
@@ -1258,11 +1505,15 @@ function applyServerMap(id: string, spec?: LayoutSpec) {
   const parsed = spec ? asLayoutSpec(spec) : null;
   if (parsed) loadMap(id, true, parsed);
   else if (id !== mapId || customSpec) loadMap(id, true);
+  const at = document.querySelector("#royale-map");
+  if (at && onRoyaleMap()) at.textContent = world.title ?? "";
+  paintJoin();
 }
 
 function wipeMapMeshes() {
   const keep = new Set<THREE.Object3D>([
     camera,
+    royale.root,
     ghost,
     wirePack,
     studioGhost,
@@ -2819,6 +3070,12 @@ function glassHidesRifle(kind: RifleId, aiming: boolean, zoom: number) {
 }
 
 function selectLoadoutSlot(slot: 1 | 2 | 3) {
+  const k = myKit();
+  if (k) {
+    if (slot === 3) weapon = "knife";
+    else holdGun(slot - 1, k);
+    return;
+  }
   const keys = bindKeys(prefs.loadout);
   const id = slot === 1 ? keys.digit1 : slot === 2 ? keys.digit2 : keys.digit3;
   if (id === "knife") weapon = "knife";
@@ -3134,6 +3391,11 @@ document.querySelector("#join-status")?.addEventListener("click", (e) => {
   const setTeam = document.querySelector("#set-team");
   if (setTeam) fillTeams(setTeam);
   document.querySelector("#join-loadout")?.addEventListener("click", (e) => e.stopPropagation());
+  document.querySelector("#royale-go")?.addEventListener("click", (e) => {
+    (e.currentTarget as HTMLElement).blur();
+    sendJoinTeam(prefs.team ?? "ember");
+    enterPlay();
+  });
   document.querySelector("#join-spec")?.addEventListener("click", (e) => {
     e.stopPropagation();
     if (net.role !== "client") return;
@@ -3371,6 +3633,10 @@ addEventListener("keydown", (e) => {
   }
   if (e.code === "KeyR" && locked) startReload();
   if (e.code === "KeyG" && locked && !e.repeat) tryThrowSmoke();
+  if (myKit() && alive && locked && !e.repeat && !handsTied()) {
+    if (e.code === "KeyX") net.sendEvent({ kind: "plate" });
+    if (e.code === "KeyZ") net.sendEvent({ kind: "heal" });
+  }
   if (e.code === "KeyJ" && locked && !e.repeat) tryJoin();
   if (e.code === "Digit1" || e.code === "Numpad1") selectLoadoutSlot(1);
   if (e.code === "Digit2" || e.code === "Numpad2") selectLoadoutSlot(2);
@@ -3694,6 +3960,11 @@ function tryJoin() {
 
 function startReload() {
   if (!alive || reloading > 0 || mag === magCap()) return;
+  const k = myKit();
+  if (k) {
+    if (weapon !== "rifle" || k.ammo <= 0 || handsTied()) return;
+    net.sendEvent({ kind: "reload" });
+  }
   reloading = RELOAD;
 }
 
@@ -3785,7 +4056,7 @@ function smokeOrigin() {
 }
 
 function tryThrowSmoke(power = 0.55) {
-  if (!alive || !locked || isCow(playerId)) return;
+  if (!alive || !locked || handsTied()) return;
   if (!roundCombatOpen(match.phase)) return;
   if (nadeBag[nadeKind] <= 0 || time - lastThrow < 0.45) return;
   lastThrow = time;
@@ -3815,7 +4086,7 @@ function tryThrowSmoke(power = 0.55) {
 function tryDropSmoke() {
   smokeHeld = false;
   smokeCharge = 0;
-  if (!alive || !locked || isCow(playerId)) return;
+  if (!alive || !locked || handsTied()) return;
   if (!roundCombatOpen(match.phase)) return;
   if (nadeBag[nadeKind] <= 0 || time - lastThrow < 0.45) return;
   lastThrow = time;
@@ -4057,7 +4328,8 @@ function specRoster(): SpecT[] {
         pitch: p.pitch,
       });
     }
-    return filterDeathSpec(out, { id: me.id, team: me.team }).sort(
+    // Nobody is on your side here, so once you are out you may watch anyone.
+    return (lastSnap.royale ? out : filterDeathSpec(out, { id: me.id, team: me.team })).sort(
       (a, b) => Number(b.bot) - Number(a.bot) || a.id - b.id,
     );
   }
@@ -4269,7 +4541,7 @@ function tryTakeover() {
 }
 
 function tryProne() {
-  if (!alive || !locked || isCow(playerId)) return;
+  if (!alive || !locked || handsTied()) return;
   if (roundFrozen(match.phase)) return;
   if (!grounded) {
     prone = true;
@@ -4287,7 +4559,7 @@ function tryProne() {
 }
 
 function tryMelee(bash: boolean) {
-  if (!alive || !locked || isCow(playerId)) return;
+  if (!alive || !locked || handsTied()) return;
   if (!roundCombatOpen(match.phase)) return;
   if (time - lastMelee < 0.48) return;
   lastMelee = time;
@@ -4418,7 +4690,7 @@ let plantBannerUntil = 0;
 let lastBombSec = -1;
 
 function tryFire() {
-  if (!alive || reloading > 0 || weapon !== "rifle" || bashT > 0 || isCow(playerId)) return;
+  if (!alive || reloading > 0 || weapon !== "rifle" || bashT > 0 || handsTied()) return;
   if (!roundCombatOpen(match.phase)) return;
   if (time - lastFire < RIFLES[rifleKind].cycle) return;
   if (mag <= 0) {
@@ -4706,6 +4978,7 @@ function startKillCam(victimId: number) {
     spawnName: "next round",
     remain: -1,
     killcam: true,
+    solo: !!lastSnap?.royale,
   });
   cycleSpec(1);
 }
@@ -5190,6 +5463,7 @@ function roundSpawn() {
   ghost.visible = false;
   for (const b of bots) b.root.visible = true;
   const dock = calloutAt(spawn.x, spawn.z, spawn.y);
+  if (onRoyaleMap()) return;
   showSpawn(
     you && you.team === planter
       ? `${dock} · you carry the Bomb`
@@ -5491,7 +5765,7 @@ function frame(now: number) {
     match,
     { id: actorId(), team: youTeamNow, x: px, y: py, z: pz, alive, holdingUse: wantUse },
     (site, x, z, y) => inSite(world, site, x, z, y),
-  );
+  ) || (wantUse && !!myKit() && boxInReach() >= 0);
 
   crouch = !studio.on && locked && alive && !prone && keys.has("KeyC");
   leanInput = 0;
@@ -5513,7 +5787,8 @@ function frame(now: number) {
     reloading -= dt;
     if (reloading <= 0) {
       reloading = 0;
-      mag = magCap();
+      const k = myKit();
+      mag = k ? Math.max(mag, k.mags[gunHand] ?? 0, Math.min(magCap(), mag + k.ammo)) : magCap();
       if (!fireQ.held) fireQ.queued = false;
     }
   }
@@ -5527,7 +5802,26 @@ function frame(now: number) {
   grounded = py <= gh + 0.06 && vy <= 0.2;
   let floor = gh;
 
-  if (!studio.on && alive && !froze && locked) {
+  if (alive && myKit() && air === "plane") {
+    walking = false;
+    grounded = false;
+    [px, py, pz] = [royale.plane.x, PLANE_Y, royale.plane.z];
+    predHist.length = 0;
+  } else if (alive && myKit() && air) {
+    walking = false;
+    grounded = false;
+    crouch = prone = ads = false;
+    const a = { x: px, y: py, z: pz, vy, air };
+    airStep(a, yaw, locked ? keys : [], dt, world.colliders, world.bounds);
+    ({ x: px, y: py, z: pz, vy } = a);
+    if (a.air !== air && a.air === "chute") chuteOpen(sound());
+    if (!a.air) {
+      landedAt = time;
+      bang(80, 0.12, 0.14);
+    }
+    air = a.air;
+    jumpHeld = true;
+  } else if (!studio.on && alive && !froze && locked) {
     const forwardX = -Math.sin(yaw);
     const forwardZ = -Math.cos(yaw);
     const rightX = Math.cos(yaw);
@@ -5837,6 +6131,16 @@ function frame(now: number) {
       lastBombSec = -1;
     }
   }
+  if (noteUntil && time > noteUntil) {
+    setRoundResult(null);
+    noteUntil = 0;
+  }
+  if (inMatch() && lastSnap?.royale && match.phase === "ending" && seenPhase !== "ending") {
+    const won = lastSnap.royale.winner === playerId;
+    setBigNote(won ? "Last one standing" : "It is over", won ? "You win" : match.endText.replace(/ (is the last one standing|was out in front)$/, " wins"), won ? `${kills} ${kills === 1 ? "kill" : "kills"}` : "", won);
+    noteUntil = time + 3.4;
+    roundOver(sound(), won);
+  }
   seenPhase = match.phase;
 
   if (!inMatch()) {
@@ -5880,7 +6184,7 @@ function frame(now: number) {
   if (isClient && lastSnap && net.peerId != null) {
     applyMatchSnap(match, lastSnap);
     const snapMap = lastSnap.mapId;
-    if (!studio.on && !locker.on && snapMap && snapMap !== mapId && !lastSnap.mapCustom && MAPS.some((m) => m.id === snapMap)) {
+    if (!studio.on && !locker.on && snapMap && snapMap !== mapId && !lastSnap.mapCustom && ALL_MAPS.some((m) => m.id === snapMap)) {
       loadMap(snapMap);
     }
     if (!viewingTape() && !studio.on && !locker.on) {
@@ -5920,8 +6224,9 @@ function frame(now: number) {
         }
       }
       if (roundCombatOpen(match.phase)) recordSnap();
+      if (me && lastSnap.royale) readKit(lastSnap.royale, me);
       if (me) {
-        if (me.nades) {
+        if (me.nades && !lastSnap.royale) {
           if (!alive && me.alive) nadeBag = { ...me.nades };
           else {
             nadeBag = {
@@ -5937,7 +6242,7 @@ function frame(now: number) {
           hurtEl.style.opacity = "0.55";
           bang(70, 0.08, 0.05);
         }
-        if (!alive && me.alive && match.round === seenRound) {
+        if (!alive && me.alive && match.round === seenRound && !lastSnap.royale) {
           // Someone else's rifle: full, and pointing where they were looking.
           mag = magCap();
           reloading = 0;
@@ -5949,7 +6254,13 @@ function frame(now: number) {
           killedBy = kill?.killerName ?? "a rifleman";
           lastDamage = `Killed · ${killedBy}`;
           lastHit = "down";
-          startKillCam(me.id);
+          const r = lastSnap.royale;
+          if (!r || (kill && kill.killerId >= 0)) startKillCam(me.id);
+          if (r && kill && kit?.place) {
+            if (kill.killerId >= 0) specId = kill.killerId;
+            setBigNote("You are out", placeText(kit.place, r.seats), kill.way === "storm" ? "The storm got you" : `Killed by ${displayName(killedBy)}`, false);
+            noteUntil = time + 9;
+          }
         }
         playerId = me.id;
         hp = me.hp;
@@ -5960,7 +6271,7 @@ function frame(now: number) {
             py = me.y;
             pz = me.z;
             predHist.length = 0;
-          } else {
+          } else if (air !== "plane") {
             const ack = performance.now() - lookbackMs(net.pingMs);
             const n = reconcilePredicted(px, py, pz, me.x, me.y, me.z, predHist, ack);
             px = n.x;
@@ -6067,7 +6378,9 @@ function frame(now: number) {
     if (!showreel.pov) arm.root.visible = false;
     setSpec(null);
     ghost.visible = false;
-  } else if (onJoinScreen()) {
+  } else if (onJoinScreen() || (inMatch() && lastSnap?.royale?.stage === "wait")) {
+    // Nothing to do before the plane leaves but look the island over.
+    if (lastSnap?.royale) hideMatchPawns();
     applyMatchOverviewCam(dt);
     showRifle(rifleKind, false);
     setKarGlass(rifleKind, false, 0);
@@ -6126,7 +6439,22 @@ function frame(now: number) {
         nadeView.visible = false;
         hideArms();
         hideLiveSpecSubject(null);
-        setSpec("Free look · LMB spectate · E take over a bot");
+        setSpec(lastSnap?.royale ? "Free look · LMB spectate" : "Free look · LMB spectate · E take over a bot");
+      } else if (alive && air === "plane" && myKit()) {
+        // Ride outside, where you can see what you are jumping into.
+        const cp = Math.cos(pitch);
+        camera.position.set(px + Math.sin(yaw) * cp * 25, PLANE_Y + 7 - Math.sin(pitch) * 18, pz + Math.cos(yaw) * cp * 25);
+        camera.rotation.order = "YXZ";
+        camera.rotation.set(pitch - 0.1, yaw, 0);
+        fov += (80 - fov) * Math.min(1, dt * 10);
+        camera.fov = fov;
+        camera.updateProjectionMatrix();
+        showRifle(rifleKind, false);
+        setKarGlass(rifleKind, false, 0);
+        knife.visible = false;
+        nadeView.visible = false;
+        hideArms();
+        setSpec(null);
       } else if (spec) {
         poseShoulderCam(spec, dt);
         fov += (90 - fov) * Math.min(1, dt * 10);
@@ -6157,7 +6485,7 @@ function frame(now: number) {
         const throwing = throwT > 0;
         const boltK = boltT > 0 ? 1 - boltT / boltDur : 0;
         const throwK = throwing ? 1 - throwT / throwDur : 0;
-        const cowedSelf = isCow(playerId);
+        const cowedSelf = isCow(playerId) || air !== ""; // both hands on the lines
         const aiming = ads && alive && weapon === "rifle" && !bashing && !throwing && !cowedSelf;
         const zoom = adsZoomK(rifleKind, fov);
         const rifleOn = !studio.on && alive && weapon === "rifle" && !bashing && !throwing && !cowedSelf;
@@ -6189,6 +6517,8 @@ function frame(now: number) {
         g.rotation.z = (ads ? 0 : 0.06) + punchY * (wrap ? 0 : 0.05);
         if (aiming) dipForBolt(g, boltK);
         poseAdsMask(hold, wrap);
+        // Fitting a plate takes your hands off the rifle.
+        if (kit?.act === "plate" || kit?.act === "med") g.position.y -= 0.16 * Math.sin(Math.PI * Math.min(1, (time - actFrom) / ACT_SECS[kit.act]));
         const reloadK = reloading > 0 ? 1 - reloading / RELOAD : 0;
         if (reloading > 0 && weapon === "rifle") {
           if (!ads) applyReloadPose(g, rifleKind, reloadK);
@@ -6236,7 +6566,7 @@ function frame(now: number) {
       else if (carrier) wirePack.position.set(carrier.x, carrier.y + 0.85, carrier.z);
       else wirePack.position.set(match.wire.x, match.wire.y + 0.85, match.wire.z);
     }
-    wirePack.visible = match.wire.carrierId !== actorId();
+    wirePack.visible = match.wire.carrierId !== actorId() && !lastSnap?.royale;
   } else {
     wirePack.visible = true;
     wirePack.position.set(match.wire.x, match.wire.y, match.wire.z);
@@ -6277,8 +6607,10 @@ function frame(now: number) {
     prompt = "Bomb live";
   }
   const nextId = lastSnap?.nextMap;
+  royaleFrame(dt);
   updateMatchHud(match, prompt, {
-    nextMap: nextId ? MAPS.find((m) => m.id === nextId)?.title ?? nextId : undefined,
+    royale: lastSnap?.royale && inMatch() ? royaleHud(lastSnap.royale) : undefined,
+    nextMap: nextId ? ALL_MAPS.find((m) => m.id === nextId)?.title ?? nextId : undefined,
   });
   syncKillFeed(lastSnap?.feed, lastSnap?.time ?? time, possessId ?? playerId);
   const holdBoard = holdScoreboard(keys, {
@@ -6305,6 +6637,7 @@ function frame(now: number) {
         const remote = [...remotes.values()].find((x) => x.slotId === id);
         if (remote) return remote.ping;
         const pawn = lastSnap?.pawns.find((p) => p.id === id);
+        if (pawn && !pawn.netId) return null;
         if (pawn?.ping != null) return pawn.ping;
         if (bots.some((b) => b.id === id)) return null;
         if (pawn && (pawn.netId ?? 0) > 0) return pawn.ping ?? 0;
@@ -6314,6 +6647,7 @@ function frame(now: number) {
         board: careerBoard(),
         youKey,
         vs: vsRecord,
+        places: lastSnap?.royale ? (id) => lastSnap?.royale?.kits[id]?.place ?? 0 : undefined,
       },
     );
   }
@@ -6343,9 +6677,13 @@ function frame(now: number) {
           skin: "skin" in p ? p.skin : undefined,
           look: "look" in p ? p.look : undefined,
         }))
-        .sort((a, b) => b.kills - a.kills || b.assists - a.assists || a.deaths - b.deaths)
+        .sort((a, b) => {
+          const kits = lastSnap?.royale?.kits;
+          if (kits) return (kits[a.id]?.place || 99) - (kits[b.id]?.place || 99);
+          return b.kills - a.kills || b.assists - a.assists || a.deaths - b.deaths;
+        })
         .slice(0, 3);
-      showPodium(match, ranked, viewId);
+      showPodium(match, ranked, viewId, lastSnap?.royale && (lastSnap.royale.left > 1 ? "Ahead when the last person went out" : "Last one standing"));
       mountPodium(scene, world, ranked);
     }
   } else if (podiumOn) {
@@ -6396,7 +6734,8 @@ function frame(now: number) {
     loadoutKeys: hudWeaponLine(prefs.loadout, nadeKind, nadeBag),
     spread: watching ? (lastReelAds ? 8 : 26) : spreadPx(hipSpread),
     youTeam,
-    minimapEnemies: rules.minimapEnemies,
+    minimapEnemies: rules.minimapEnemies && !lastSnap?.royale,
+    storm: lastSnap?.royale ? stormMap(lastSnap.royale) : undefined,
     bomb: { x: match.wire.x, z: match.wire.z, mode: match.wire.mode },
   });
 

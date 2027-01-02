@@ -278,7 +278,12 @@ export type World = {
   placeName?: (x: number, z: number, y?: number) => string;
   /** How far the ground goes on past the bounds. */
   margin?: number;
+  /** Boxes to open, standing on the floor. Only battle royale maps have any. */
+  loot?: { x: number; y: number; z: number }[];
 };
+
+/** Width, height and depth of a loot box. */
+export const LOOT_BOX: [number, number, number] = [1.1, 0.62, 0.7];
 
 
 

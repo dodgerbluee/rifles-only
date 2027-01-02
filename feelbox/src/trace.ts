@@ -12,6 +12,8 @@ export type Aabb = {
   ramp?: RampCol;
   /** Rolling ground over the whole box. Solid all the way down. */
   land?: Field;
+  /** A box of loot. Drawn by the mode, not by the map. */
+  loot?: boolean;
 };
 
 /** Walk height of a ramp or rolling ground (or AABB top) at XZ. */
