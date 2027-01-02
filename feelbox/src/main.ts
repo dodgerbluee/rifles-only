@@ -2,6 +2,7 @@
  * Rifles Only — Last Wire on Wharf. 5v5, bots fill seats, a join takes a bot's slot.
  */
 import "./style.css";
+import { createAimLock } from "./aim-lock";
 import { supportGlove } from "./rifleModel";
 import * as THREE from "three";
 import { drawStage, frontSlice, fx, initStage, lens, setPlumes, setQuality, tickStage, currentMood } from "./gfx/stage";
@@ -670,6 +671,7 @@ function openPause() {
       document.body.classList.contains("spectating") || !document.body.classList.contains("started");
   }
   pauseOpenedAt = performance.now();
+  aim.drop();
   document.exitPointerLock();
 }
 
@@ -738,6 +740,7 @@ function leaveToLobby() {
   joinStep = "team";
   pickedGuns = [];
   closePause();
+  aim.drop();
   setGunPreviewVisible(false);
   document.body.classList.remove(
     "started",
@@ -3078,10 +3081,19 @@ function inMatch() {
   return document.body.classList.contains("started") && !studio.on && !locker.on;
 }
 
+const aim = createAimLock({
+  request: () => canvas.requestPointerLock() as Promise<void> | undefined,
+  blocked: overlayOpen,
+  needClick: (on) => void document.body.classList.toggle("needs-click", on),
+});
+
 function lock() {
-  if (overlayOpen()) return;
-  canvas.requestPointerLock();
+  aim.take();
 }
+addEventListener("keydown", (e) => e.code === "Escape" && aim.escapeDown(), true);
+addEventListener("keyup", (e) => e.code === "Escape" && aim.escapeUp(), true);
+// A key let go in another window never comes up here.
+addEventListener("blur", () => aim.escapeUp());
 document.querySelector("#join-status")?.addEventListener("click", (e) => {
   if (net.status === "connecting") e.stopPropagation();
 });
@@ -3146,6 +3158,10 @@ document.querySelector("#join-status")?.addEventListener("click", (e) => {
     leaveToLobby();
   });
   document.querySelector("#pause")?.addEventListener("mousedown", (e) => e.stopPropagation());
+  document.querySelector("#pause-back")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    leavePauseToGame();
+  });
   document.querySelector("#pause-disconnect")?.addEventListener("click", (e) => {
     e.stopPropagation();
     leaveToLobby();
@@ -3214,8 +3230,8 @@ addEventListener("contextmenu", (e) => {
   if (studio.on || locker.on || document.body.classList.contains("started")) e.preventDefault();
 });
 document.addEventListener("pointerlockchange", () => {
-  const wasLocked = locked;
   locked = document.pointerLockElement === canvas;
+  const letGo = aim.changed(locked);
   document.body.classList.toggle("playing", locked);
   if (locked && !document.body.classList.contains("spectating") && !document.body.classList.contains("choosing")) {
     document.body.classList.add("started");
@@ -3231,8 +3247,7 @@ document.addEventListener("pointerlockchange", () => {
     keys.clear();
   }
   if (
-    wasLocked &&
-    !locked &&
+    letGo &&
     !overlayOpen() &&
     (document.body.classList.contains("started") || document.body.classList.contains("spectating"))
   ) {
@@ -3382,11 +3397,12 @@ addEventListener("keydown", (e) => {
       return;
     }
     if (document.body.classList.contains("paused")) {
-      if (performance.now() - pauseOpenedAt < 280) return;
+      if (e.repeat || performance.now() - pauseOpenedAt < 280) return;
       leavePauseToGame();
       return;
     }
     if (document.body.classList.contains("joined") && !studio.on && !locker.on) {
+      if (e.repeat) return;
       openPause();
       return;
     }

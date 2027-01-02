@@ -2172,6 +2172,24 @@ body.started:not(.choosing) #join-team {
 
 /* ---------- Pause ---------- */
 
+#click-hint {
+  display: none;
+  position: fixed;
+  left: 50%;
+  top: 58%;
+  z-index: 25;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 0.7rem 1.2rem;
+  background: rgba(9, 13, 20, 0.82);
+  color: var(--bone);
+  pointer-events: none;
+}
+
+body.needs-click.joined:not(.playing):not(.paused):not(.settings):not(.choosing):not(.admin):not(.podium) #click-hint {
+  display: block;
+}
+
 #pause {
   position: fixed;
   inset: 0;
