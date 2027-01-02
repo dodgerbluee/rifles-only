@@ -1,5 +1,5 @@
 /** What each player may ask of the match. Anything not listed is refused. */
-const PLAYER = new Set(["joinTeam", "spectate", "throwSmoke", "plant", "cut", "dropWire", "pickupWire", "takeover", "shot", "melee", "skipRecap"]);
+const PLAYER = new Set(["joinTeam", "spectate", "throwSmoke", "plant", "cut", "dropWire", "pickupWire", "takeover", "shot", "melee", "skipRecap", "reload", "plate", "heal"]);
 const ADMIN = new Set(["changeMap", "restart", "addBot", "removeBot", "kick", "ban", "cow", "rules"]);
 
 /** The request as the match may act on it, or null. Who asks comes from the lobby, never from the request. */

@@ -3554,3 +3554,154 @@ body.studio.studio-walk.playing #view { cursor: none; }
     100% { opacity: 0; }
   }
 }
+
+/* ---------- Battle royale ---------- */
+
+#join-royale {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 1.1rem;
+  background: radial-gradient(ellipse at 50% 50%, rgba(9, 13, 20, 0.72), rgba(9, 13, 20, 0.3) 70%);
+  text-align: center;
+  text-shadow: var(--legible);
+}
+
+#join-royale[hidden] { display: none; }
+#join-team.royale .join-head { display: none; }
+.royale-kick { color: var(--amber); font-weight: 650; }
+
+#join-royale h2 {
+  font-size: 8.5rem;
+  font-weight: 750;
+  font-stretch: 66%;
+  line-height: 0.9;
+}
+
+#join-royale ol {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.4rem 0 1rem;
+  padding: 0;
+  list-style: none;
+  font-size: 1.2rem;
+}
+
+#royale-go {
+  padding: 0.95rem 3.2rem;
+  background: var(--amber);
+  color: var(--ink);
+  font-size: 1.3rem;
+  font-weight: 700;
+  text-shadow: none;
+}
+
+#royale-go:hover:not(:disabled) { background: var(--amber-hi); }
+#royale-go:disabled { opacity: 0.5; cursor: wait; }
+
+#plates,
+#bag,
+#guns,
+#loot-feed {
+  display: none;
+}
+
+#storm-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 50%, rgba(92, 74, 190, 0.14), rgba(64, 48, 150, 0.52));
+  opacity: 0;
+  transition: opacity 0.5s;
+}
+
+body.started #storm-veil.on { opacity: 1; }
+
+body.started.royale :is(#plates, #bag, #guns) { display: flex; }
+
+body.started.royale #loot-feed {
+  position: fixed;
+  right: calc(50% + 9rem);
+  top: 52%;
+  z-index: 9;
+  display: grid;
+  justify-items: end;
+  gap: 0.2rem;
+  pointer-events: none;
+  font-weight: 650;
+  text-shadow: var(--legible);
+}
+
+#loot-feed span { animation: loot 2.6s var(--ease) both; }
+#loot-feed span::before { content: "+ "; color: var(--amber); }
+
+@keyframes loot {
+  0% { opacity: 0; transform: translateX(-0.8rem); }
+  10%, 75% { opacity: 1; transform: none; }
+  100% { opacity: 0; }
+}
+
+#plates {
+  gap: 0.3rem;
+  margin-top: 0.8rem;
+}
+
+#plates i {
+  flex: 1;
+  height: 0.5rem;
+  background: rgba(9, 13, 20, 0.5);
+  box-shadow: 0 0 0 1px rgba(143, 208, 247, 0.4);
+}
+
+#plates b {
+  display: block;
+  height: 100%;
+  background: var(--stone);
+  transform-origin: left;
+  transition: transform 0.25s var(--ease);
+}
+
+body.royale #hp { margin-top: 0.4rem; }
+
+#bag {
+  gap: 1.1rem;
+  margin-top: 0.75rem;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+#bag kbd,
+#guns kbd { margin-right: 0.4rem; }
+#bag b { margin-left: 0.4rem; }
+#bag .none,
+#guns .none { opacity: 0.5; }
+
+#guns {
+  justify-content: flex-end;
+  gap: 1.1rem;
+  margin-top: 0.75rem;
+  white-space: nowrap;
+  font-weight: 550;
+  color: var(--bone-2);
+}
+
+#guns .on { color: var(--bone); font-weight: 700; }
+#guns .spare b { color: var(--bone); }
+
+body.unarmed #ammo-rounds,
+body.royale #spawn-banner,
+body.royale :is(#ember-score, #stone-score, #board-ember-score, #board-stone-score, #board-ember-ticks, #board-stone-ticks),
+body.royale :is(#pause-guns, #pause-team) {
+  display: none;
+}
+
+body.royale #clock { grid-column: 2; min-height: 1em; }
+
+.board-place {
+  min-width: 1.6rem;
+  color: var(--bone-2);
+  font-weight: 650;
+}

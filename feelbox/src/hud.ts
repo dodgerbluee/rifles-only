@@ -73,15 +73,15 @@ function changed(el: Element, key: string, value: unknown) {
   return true;
 }
 
-function text(el: Element, value: string) {
+export function text(el: Element, value: string) {
   if (changed(el, "text", value)) el.textContent = value;
 }
 
-function html(el: Element, value: string) {
+export function html(el: Element, value: string) {
   if (changed(el, "text", value)) el.innerHTML = value;
 }
 
-function flag(el: Element, cls: string, on: boolean) {
+export function flag(el: Element, cls: string, on: boolean) {
   if (changed(el, `.${cls}`, on)) el.classList.toggle(cls, on);
 }
 
@@ -98,7 +98,7 @@ function replay(el: HTMLElement, cls = "on") {
 }
 
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ESC[c]!);
+export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ESC[c]!);
 
 /** The sim still says Bomb in a few strings. Players read the Wire. */
 const wire = (s: string) => s.replace(/^Time died.*sat$/, "Time ran out before the plant").replace(/\bBomb\b/g, "Wire").replace(/\bbomb\b/g, "Wire").replace(/\bBOMB\b/g, "WIRE");
@@ -142,6 +142,8 @@ export function tickBanners(time: number) {
 }
 
 export function showDeath(opts: {
+  /** Nobody to take over. */
+  solo?: boolean;
   killer: string;
   place: string;
   spawnName: string;
@@ -156,7 +158,7 @@ export function showDeath(opts: {
   text(deathAt, `You went down at ${opts.place}`);
   if (opts.killcam) {
     text(deathCount, "Killcam");
-    html(deathWhere, keyLine("E skip · E again to take over a bot"));
+    html(deathWhere, keyLine(opts.solo ? "E skip" : "E skip · E again to take over a bot"));
     return;
   }
   const secs = Math.max(0, Math.ceil(opts.remain));
@@ -203,6 +205,15 @@ export function setRoundResult(msg: string | null, win = false) {
   roundResult.classList.toggle("win", win && !planted);
   roundResult.classList.toggle("loss", !win && !planted);
   roundResult.classList.toggle("plant", planted);
+  replay(roundResult);
+}
+
+/** A big line across the middle that is not about a round. */
+export function setBigNote(kick: string, head: string, sub: string, win: boolean) {
+  roundResult.innerHTML = `<span class="rr-kick">${esc(kick)}</span><b>${esc(head)}</b><span class="rr-rule"></span><span class="rr-sub">${esc(sub)}</span>`;
+  roundResult.classList.toggle("win", win);
+  roundResult.classList.toggle("loss", !win);
+  roundResult.classList.remove("plant");
   replay(roundResult);
 }
 
@@ -255,6 +266,7 @@ export function updateHud(opts: {
   youTeam?: string;
   minimapEnemies?: boolean;
   bomb?: { x: number; z: number; mode: "carried" | "ground" | "planted" };
+  storm?: StormMap;
   world: World;
   smokes: number;
   smokeMax: number;
@@ -339,6 +351,7 @@ export function updateHud(opts: {
     youTeam: opts.youTeam,
     enemies: opts.minimapEnemies !== false,
     bomb: opts.bomb,
+    storm: opts.storm,
   });
 }
 
@@ -346,6 +359,9 @@ const INK = "9, 13, 20";
 const BONE = "236, 231, 219";
 const AMBER = "#f2a33c";
 const TEAM_INK: Record<string, string> = { ember: "#ff6a3d", stone: "#8fd0f7" };
+
+type Ring = { x: number; z: number; r: number };
+export type StormMap = { zone: Ring; next: Ring; boxes: { x: number; z: number }[]; plane: { x: number; z: number; dx: number; dz: number } | null; lost: boolean };
 
 /** Walls and sites never move in a round, so they are drawn once and stamped each frame. */
 const plate = document.createElement("canvas");
@@ -430,7 +446,7 @@ function drawMinimap(
   alive: boolean,
   clouds: { x: number; z: number; radius: number; opacity: number }[],
   air: { x: number; z: number }[] = [],
-  radar?: { youTeam?: string; enemies?: boolean; bomb?: { x: number; z: number; mode: "carried" | "ground" | "planted" } },
+  radar?: { youTeam?: string; enemies?: boolean; bomb?: { x: number; z: number; mode: "carried" | "ground" | "planted" }; storm?: StormMap },
 ) {
   fitMinimap(world);
   const g = mapCtx;
@@ -449,6 +465,47 @@ function drawMinimap(
   }
 
   const me = to(px, pz);
+  const storm = radar?.storm;
+  if (storm) {
+    g.fillStyle = AMBER;
+    for (const b of storm.boxes) {
+      const p = to(b.x, b.z);
+      g.fillRect(p.x - 1.3, p.y - 1.3, 2.6, 2.6);
+    }
+    const a = to(storm.zone.x, storm.zone.z);
+    const b = to(storm.next.x, storm.next.z);
+    // Everything outside the circle is weather.
+    g.beginPath();
+    g.rect(0, 0, mapW, mapH);
+    g.arc(a.x, a.y, Math.max(0, storm.zone.r * a.scale), 0, Math.PI * 2, true);
+    g.fillStyle = "rgba(122, 104, 214, 0.42)";
+    g.fill();
+    g.lineWidth = 1.6;
+    g.strokeStyle = `rgba(${BONE}, 0.95)`;
+    g.beginPath();
+    g.arc(b.x, b.y, Math.max(1.5, storm.next.r * b.scale), 0, Math.PI * 2);
+    g.stroke();
+    if (storm.lost && alive) {
+      g.setLineDash([4, 3]);
+      g.beginPath();
+      g.moveTo(me.x, me.y);
+      g.lineTo(b.x, b.y);
+      g.stroke();
+      g.setLineDash([]);
+    }
+    if (storm.plane) {
+      const p = to(storm.plane.x, storm.plane.z);
+      const q = to(storm.plane.x + storm.plane.dx, storm.plane.z + storm.plane.dz);
+      g.save();
+      g.translate(p.x, p.y);
+      g.rotate(Math.atan2(q.y - p.y, q.x - p.x));
+      g.fillStyle = `rgba(${BONE}, 1)`;
+      g.fillRect(-6, -1.3, 13, 2.6);
+      g.fillRect(-0.5, -8, 3, 16);
+      g.fillRect(-6, -3.5, 2, 7);
+      g.restore();
+    }
+  }
   if (alive) {
     g.save();
     g.translate(me.x, me.y);
@@ -573,10 +630,28 @@ let joinShown = "";
 let joinUntil = 0;
 const QUIET_JOIN = /^(Joined · dedicated match|Lobby · pick a server)$/;
 
-export function updateMatchHud(m: Match, prompt: string, extra?: { nextMap?: string }) {
+/** Battle royale puts its own words in the same places. */
+export type RoyaleHud = { tag: string; clock: string; line: string; key?: string; use: number; closing: boolean };
+
+export function updateMatchHud(m: Match, prompt: string, extra?: { nextMap?: string; royale?: RoyaleHud }) {
   lastMatch = m;
   text(emberScoreEl, String(m.emberScore));
   text(stoneScoreEl, String(m.stoneScore));
+  const br = extra?.royale;
+  if (br) {
+    text(clockEl, br.clock);
+    flag(clockEl, "bomb", false);
+    flag(clockEl, "idle", !br.closing);
+    flag(clockEl, "last", br.closing);
+    html(roundTag, m.phase === "matchover" ? `Next game in ${Math.max(0, Math.ceil(m.endT))}` : br.tag);
+    flag(promptEl, "act", !!br.key || br.use > 0.02);
+    html(promptEl, br.key ? `<kbd>${br.key}</kbd>${br.line}` : br.line);
+    flag(useBar, "on", br.use > 0.02);
+    fill(useFill, Math.min(1, br.use));
+    html(rosterEl, "");
+    flag(joinNote, "on", false);
+    return;
+  }
   const waiting = waitingForPlayers(m);
   const over = m.phase === "ending" || m.phase === "matchover" || m.phase === "settle";
   text(clockEl, waiting ? "–:––" : formatTime(m.phase === "planted" ? m.bombTime : over ? m.endT : m.timeLeft));
@@ -632,6 +707,8 @@ export function renderScoreboard(
     board?: Map<string, { kd: number }>;
     youKey?: string;
     vs?: (key: string) => { wins: number; losses: number } | null;
+    /** Where each player finished, 0 while they are still in. */
+    places?: (id: number) => number;
   } = {},
 ) {
   const put = (sel: string, value: string) => {
@@ -651,7 +728,7 @@ export function renderScoreboard(
     const lb = line(b.id);
     return lb.kills - la.kills || lb.assists - la.assists || la.deaths - lb.deaths;
   };
-  const row = (s: Match["slots"][number]) => {
+  const row = (s: Match["slots"][number]): string => {
     const l = line(s.id);
     const you = s.id === youId;
     const ping = pingOf(s.id);
@@ -664,6 +741,36 @@ export function renderScoreboard(
     const h2hBit = h2h ? `<em class="board-h2h" title="You against them">${h2h.wins}–${h2h.losses}</em>` : "";
     return `<div class="board-row${you ? " you" : ""}${s.alive ? "" : " down"}"><span class="board-name"><i class="board-pip"></i><span class="board-who">${esc(actorTag(s.name, s.occupant))}</span>${careerBit}${h2hBit}${tags}</span><span>${l.kills}</span><span>${l.assists}</span><span>${l.deaths}</span><span>${kd(l)}</span><span class="board-ping${pingCls}">${ping == null ? "—" : Math.round(ping)}</span></div>`;
   };
+  const { places } = extra;
+  if (places) {
+    // No sides: who is still in, then who is out, best finish first.
+    const still = m.slots.filter((s) => s.alive).sort(rank);
+    const out = m.slots.filter((s) => !s.alive).sort((a, b) => places(a.id) - places(b.id));
+    if (m.phase === "matchover") {
+      // The podium needs the room: ten best finishes, and yours if it was not one of them.
+      const order = [...m.slots].sort((a, b) => places(a.id) - places(b.id));
+      const mine = order.findIndex((s) => s.id === youId);
+      const top = order.slice(0, 10);
+      if (mine > 9) top[9] = order[mine]!;
+      put("#board-round", "Final standings");
+      put("#board-ember-label", "Places 1 to 5");
+      put("#board-stone-label", mine > 9 ? "Places 6 to 9, and you" : "Places 6 to 10");
+      const ranked = (s: Match["slots"][number]) => row(s).replace('<i class="board-pip"></i>', `<b class="board-place">${places(s.id)}</b>`);
+      for (const [team, list] of [["ember", top.slice(0, 5)], ["stone", top.slice(5)]] as const) {
+        const body = document.querySelector(`#board-${team}`);
+        if (body) html(body, list.map(ranked).join(""));
+      }
+      return;
+    }
+    put("#board-round", `Battle royale, ${still.length} left`);
+    put("#board-ember-label", "Still in");
+    put("#board-stone-label", "Out");
+    for (const [team, list] of [["ember", still], ["stone", out]] as const) {
+      const body = document.querySelector(`#board-${team}`);
+      if (body) html(body, list.map(row).join(""));
+    }
+    return;
+  }
   for (const team of ["ember", "stone"] as const) {
     const slots = m.slots.filter((s) => s.team === team).sort(rank);
     const name = team === "ember" ? "Ember" : "Stone";
@@ -684,7 +791,7 @@ export type PodiumEntry = {
   occupant?: string | null;
 };
 
-export function showPodium(m: Match, ranked?: PodiumEntry[], youId?: number) {
+export function showPodium(m: Match, ranked?: PodiumEntry[], youId?: number, solo?: string) {
   const root = need("#podium");
   document.body.classList.add("podium");
   const winner: Team | null = m.emberScore === m.stoneScore ? m.lastWinner : m.emberScore > m.stoneScore ? "ember" : "stone";
@@ -693,8 +800,12 @@ export function showPodium(m: Match, ranked?: PodiumEntry[], youId?: number) {
     title.textContent = winner ? `${podiumSide(winner)} takes ${m.mapTitle || "Wharf"}` : `${m.mapTitle || "Wharf"} is decided`;
     title.className = winner ?? "";
   }
+  if (title && solo && ranked?.[0]) {
+    title.textContent = ranked[0].id === youId ? "You win" : `${podiumWho(ranked[0].name, ranked[0].occupant)} wins`;
+    title.className = "";
+  }
   const kicker = document.querySelector("#podium-kicker");
-  if (kicker) kicker.textContent = "Most kills in the match";
+  if (kicker) kicker.textContent = solo ?? "Most kills in the match";
   const list =
     ranked && ranked.length
       ? ranked
@@ -708,7 +819,7 @@ export function showPodium(m: Match, ranked?: PodiumEntry[], youId?: number) {
     el.classList.toggle("empty", !p);
     el.querySelector(".who")!.textContent = podiumWho(p?.name, p?.occupant);
     const side = el.querySelector(".side");
-    if (side) side.textContent = podiumSide(p?.team);
+    if (side) side.textContent = solo ? "" : podiumSide(p?.team);
     el.querySelector(".stat")!.textContent = podiumStat(p);
     const tag = el.querySelector(".place");
     if (tag && place) tag.textContent = place;

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { Team } from "./match";
 import { podiumWho } from "./match";
 import { buildPawn, poseStance, parseLook, type Appearance } from "./pawn";
-import type { World } from "./world";
+import { groundHeight, type World } from "./world";
 
 export type PodiumPlace = {
   id: number;
@@ -24,6 +24,19 @@ export const PODIUM_FACE_YAW = 0;
 export const PODIUM_VIEW_LIFT = 0.3;
 
 let group: THREE.Group | null = null;
+
+/** An island has a village where the podium goes, so stand it on the rooftops. */
+const lifts = new WeakMap<World, number>();
+function podiumLift(world: World) {
+  if (!world.loot) return 0;
+  const known = lifts.get(world);
+  if (known != null) return known;
+  const { minX, maxX, minZ, maxZ } = world.bounds;
+  let top = 0;
+  for (let x = -16; x <= 16; x += 4) for (let z = -28; z <= 6; z += 4) top = Math.max(top, groundHeight(world.colliders, (minX + maxX) / 2 + x, (minZ + maxZ) / 2 + z, 0.3, 60));
+  lifts.set(world, top);
+  return top;
+}
 
 export function mountPodium(scene: THREE.Scene, world: World, places: PodiumPlace[]) {
   clearPodium(scene);
@@ -73,7 +86,7 @@ export function mountPodium(scene: THREE.Scene, world: World, places: PodiumPlac
       group.add(plate);
     }
   }
-  group.position.set(cx, 0, cz);
+  group.position.set(cx, podiumLift(world), cz);
   group.scale.setScalar(3.4);
   scene.add(group);
 }
@@ -82,7 +95,7 @@ export function podiumLookAt(world: World) {
   const { minX, maxX, minZ, maxZ } = world.bounds;
   return {
     x: (minX + maxX) * 0.5,
-    y: 8.5,
+    y: 8.5 + podiumLift(world),
     z: (minZ + maxZ) * 0.5,
   };
 }
@@ -93,10 +106,10 @@ export function podiumCam(world: World, t: number) {
   const swing = Math.sin(t * 0.16) * 4.8;
   return {
     x: at.x + swing,
-    y: 16.5,
+    y: at.y + 8,
     z: at.z - 30,
     lookX: at.x,
-    lookY: 17.5,
+    lookY: at.y + 9,
     lookZ: at.z,
   };
 }

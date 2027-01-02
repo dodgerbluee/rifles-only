@@ -396,3 +396,81 @@ export function stopBed() {
   bed?.stop();
   bed = null;
 }
+
+/* ---------- Battle royale ---------- */
+
+/** Lid up: a latch, a creak, wood on wood. */
+export function crateOpen(c: AudioContext, x: number, z: number) {
+  boot(c);
+  const { out, at } = placed(x, z, 7);
+  burst(at, 0.03, 0.7, "bandpass", 3200, 2100, out, 3);
+  for (let i = 0; i < 5; i++) burst(at + 0.07 + i * 0.045, 0.05, 0.16, "bandpass", 620 + i * 110, 520 + i * 90, out, 9);
+  burst(at + 0.34, 0.12, 0.7, "lowpass", 900, 160, out);
+  thump(at + 0.34, 0.12, 0.5, 150, 70, out);
+}
+export function pickUp(c: AudioContext, heavy: boolean) {
+  boot(c);
+  const { out, at } = placed(ear.x, ear.z, 10);
+  burst(at, 0.05, 0.22, "bandpass", 1500, 800, out, 1.4);
+  burst(at + 0.05, 0.03, heavy ? 0.5 : 0.25, "bandpass", heavy ? 1900 : 3600, heavy ? 1200 : 3000, out, 4);
+  if (heavy) thump(at + 0.05, 0.08, 0.3, 190, 110, out);
+}
+/** A plate pushed home into its pocket. */
+export function plateIn(c: AudioContext) {
+  boot(c);
+  const { out, at } = placed(ear.x, ear.z, 10);
+  burst(at, 0.1, 0.28, "bandpass", 900, 1700, out, 1.2);
+  burst(at + 0.1, 0.04, 0.9, "bandpass", 1500, 1000, out, 5);
+  thump(at + 0.1, 0.1, 0.6, 210, 90, out);
+}
+/** A round stopped by the steel. */
+export function plateHit(c: AudioContext, broke: boolean) {
+  boot(c);
+  const { out, at } = placed(ear.x, ear.z, 10);
+  for (const [hz, g] of [[1180, 0.5], [1870, 0.32], [2960, 0.2]] as const) burst(at, 0.16, g, "bandpass", hz, hz * 0.97, out, 16);
+  thump(at, 0.14, 0.8, 170, 60, out);
+  if (broke) for (let i = 0; i < 4; i++) burst(at + 0.06 + i * 0.05, 0.05, 0.35, "bandpass", 2600 - i * 380, 1400, out, 4);
+}
+export function chuteOpen(c: AudioContext) {
+  boot(c);
+  const { out, at } = placed(ear.x, ear.z, 10);
+  burst(at, 0.35, 0.7, "lowpass", 500, 2600, out);
+  burst(at + 0.3, 0.09, 1.1, "lowpass", 2400, 300, out);
+  thump(at + 0.3, 0.2, 0.9, 110, 44, out);
+}
+
+let aloft: { wind: GainNode; tone: BiquadFilterNode; drone: GainNode } | null = null;
+/** Rushing air and engines, each 0 to 1. Call every frame; it glides. */
+export function setAloft(c: AudioContext, wind: number, engine: number) {
+  if (!aloft && wind <= 0 && engine <= 0) return;
+  boot(c);
+  if (!aloft) {
+    const hiss = c.createBufferSource();
+    hiss.buffer = noise;
+    hiss.loop = true;
+    const tone = c.createBiquadFilter();
+    tone.type = "lowpass";
+    const w = c.createGain();
+    w.gain.value = 0;
+    hiss.connect(tone).connect(w).connect(master);
+    hiss.start();
+    const drone = c.createGain();
+    drone.gain.value = 0;
+    const dull = c.createBiquadFilter();
+    dull.type = "lowpass";
+    dull.frequency.value = 340;
+    // Two engines a hair apart, so they beat against each other.
+    for (const hz of [61, 62.6, 122.4]) {
+      const o = c.createOscillator();
+      o.type = "sawtooth";
+      o.frequency.value = hz;
+      o.connect(dull);
+      o.start();
+    }
+    dull.connect(drone).connect(master);
+    aloft = { wind: w, tone, drone };
+  }
+  aloft.wind.gain.setTargetAtTime(wind * 0.3, c.currentTime, 0.12);
+  aloft.tone.frequency.setTargetAtTime(250 + wind * 1500, c.currentTime, 0.2);
+  aloft.drone.gain.setTargetAtTime(engine * 0.14, c.currentTime, 0.15);
+}

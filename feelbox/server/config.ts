@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { MAPS, type MapId } from "../src/maps";
+import { ALL_MAPS, type MapId } from "../src/maps";
 import type { BotSkill } from "../src/bots";
 
 export type ServerConfig = {
@@ -24,7 +24,7 @@ export type ServerConfig = {
 };
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MAP_IDS = MAPS.map((m) => m.id);
+const MAP_IDS = ALL_MAPS.map((m) => m.id);
 
 const DEFAULTS: ServerConfig = {
   name: "Last Wire",

@@ -6,7 +6,7 @@ import type { MapId } from "../maps/kit";
  */
 export type RGB = [number, number, number];
 export type Weather = "snow" | "blizzard" | "rain" | "dust" | "motes" | "embers";
-export type Skyline = "docks" | "harbor" | "depot" | "village" | "dunes" | "beach" | "desert" | "coast" | "forest";
+export type Skyline = "docks" | "harbor" | "depot" | "village" | "dunes" | "beach" | "desert" | "coast" | "forest" | "island";
 
 export type Mood = {
   /** Azimuth and elevation of the key light, degrees. */
@@ -188,6 +188,22 @@ export const MOODS: Record<MapId, Mood> = {
     tint: { wood: [1.12, 0.98, 0.84], dirt: [0.9, 0.8, 0.62], grass: [1.15, 1.2, 1] },
     grade: { shadows: [0.94, 1.02, 1.03], highlights: [1.06, 1.01, 0.91], saturation: 1.07, contrast: 1.07 },
     skyline: "forest",
+  }),
+  // Clear evening in the north sea: long light, green turf, a storm somewhere behind you.
+  skerry: mood({
+    sun: { az: 236, el: 33, color: [1, 0.86, 0.64], power: 4.6, disc: 1 },
+    sky: { zenith: [0.08, 0.22, 0.48], horizon: [0.6, 0.68, 0.74], glow: [1.5, 1.15, 0.78], cloud: [0.86, 0.84, 0.84], cover: 0.5, stars: 0, aurora: 0 },
+    fill: { sky: [0.58, 0.74, 0.96], ground: [0.36, 0.34, 0.24], power: 1.25 },
+    fog: { color: [0.5, 0.58, 0.64], density: 0.0036, height: 12, shafts: 0.6 },
+    weather: "motes",
+    amount: 0.3,
+    snow: 0,
+    wet: 0.15,
+    lamp: { color: [1, 0.64, 0.3], power: 18, halo: 0.6 },
+    lit: 0.15,
+    tint: { rock: [0.62, 0.68, 0.72], grass: [1.1, 1.14, 0.9], sand: [0.96, 0.92, 0.84], plaster: [1.06, 1.02, 0.94], lime: [0.86, 0.87, 0.86], metal: [0.9, 0.72, 0.6], wood: [1.05, 0.96, 0.86] },
+    grade: { shadows: [0.95, 1, 1.07], highlights: [1.04, 1.01, 0.95], saturation: 1.06, contrast: 1.06 },
+    skyline: "island",
   }),
 };
 

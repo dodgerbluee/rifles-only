@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { finish, makeKit, sky, T, type Kit } from "./kit";
 import type { Site, SitePad, World } from "../world";
 import { fieldShade, fieldY, footing, landFaces, makeField, type Field, type LandSpec } from "../land";
-import { addSiteOutlinePads, mergeSitePads, siteBounds, siteCentroid, sitePads } from "../world";
+import { addSiteOutlinePads, groundHeight, LOOT_BOX, mergeSitePads, siteBounds, siteCentroid, sitePads } from "../world";
 
 export type ThemeId = "winter" | "harbor" | "stone" | "dust";
 export type DoorWall = "n" | "s" | "e" | "w";
@@ -206,6 +206,8 @@ export type LayoutSpec = {
   routes: [number, number, number?][][];
   lamps?: [number, number][];
   trees?: [number, number][];
+  /** Boxes to open, as x, z and height above the floor there. A map that has them is a battle royale map. */
+  loot?: [number, number, number?][];
 };
 
 const THEMES: Record<
@@ -925,6 +927,17 @@ export function compileLayout(scene: THREE.Scene, written: LayoutSpec, opts?: { 
     placeName: (x, z, y) => layoutPlaceName(spec, x, z, y),
   });
   if (spec.land) world.margin = spec.land.margin;
+  if (spec.loot) {
+    // Searched for from just above the floor it was written for, so one indoors is not put on the roof.
+    world.loot = spec.loot.map(([x, z, up]) => {
+      const low = field ? fieldY(field, x, z) : 0;
+      return { x, y: groundHeight(world.colliders, x, z, 0.2, low + (up ?? 0) + 0.3), z };
+    });
+    for (const q of world.loot) {
+      const [w, h, d] = LOOT_BOX;
+      world.colliders.push({ min: new THREE.Vector3(q.x - w / 2, q.y, q.z - d / 2), max: new THREE.Vector3(q.x + w / 2, q.y + h, q.z + d / 2), walk: true, shot: true, loot: true });
+    }
+  }
   return world;
 }
 

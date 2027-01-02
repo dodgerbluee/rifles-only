@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 import { SNAP_HZ, TICK_HZ } from "../src/netFeel";
 import { createWireBuf, packSnap } from "../src/netWire";
-import { createSim } from "../src/sim";
+import { createRoom } from "../src/room";
 import { admitPlayer, createAccountBook, defaultAccountPath, defaultDataDir, isPlayerKey } from "./accounts.mjs";
 import { loadServerConfig } from "./config";
 import { allowed } from "./events.mjs";
@@ -34,7 +34,7 @@ const book = createAccountBook(ACCOUNT_PATH);
 
 /** @typedef {{ id: number, name: string, playerKey: string, ws: import("ws").WebSocket, helloed: boolean, lastSeen: number }} Peer */
 
-const sim = createSim({
+const sim = createRoom({
   id: GAME_ID,
   name: GAME_NAME,
   mapId: cfg.map,

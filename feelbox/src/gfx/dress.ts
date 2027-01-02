@@ -122,7 +122,9 @@ export function dressMap(scene: THREE.Scene, world: World, mood: Mood) {
       continue;
     }
     // Out in the woods every building wears a tin roof. Nobody can get up there to miss the flat one.
-    if (mood.skyline === "forest" && q.kind === "wood" && q.h < 0.2 && top > 2.95 && Math.min(q.w, q.d) > 5) {
+    // On the island they can, and land on this same pitch: see maps/skerry.ts.
+    const lodge = mood.skyline === "forest" && top > 2.95 && Math.min(q.w, q.d) > 5;
+    if ((lodge || (mood.skyline === "island" && q.h > 0.1 && Math.min(q.w, q.d) > 5.15)) && q.kind === "wood" && q.h < 0.2) {
       const alongX = q.w >= q.d;
       b.box("wood", q.x, q.y, q.z, q.w, q.h, q.d);
       b.gable("metal", q.x, top - 0.08, q.z, q.w + 1.3, q.d + 1.3, Math.min(q.w, q.d) * 0.27, alongX);

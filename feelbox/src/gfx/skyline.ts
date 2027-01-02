@@ -26,6 +26,7 @@ export function skyline(b: Build, world: World, mood: Mood) {
   const y = -0.45;
   const sea = mood.skyline === "coast";
   if (sea) b.box("paint", cx, -7, cz, 900, 0.2, 900, 0x0d4a63);
+  else if (mood.skyline === "island") b.box("paint", cx, 0.5, cz, 4000, 0.2, 4000, 0x23505a);
   else for (const s of [-1, 1]) {
     b.box(kind, cx, y, cz + s * (hz + 172), hx * 2 + 680, 0.2, 340);
     b.box(kind, cx + s * (hx + 172), y, cz, 340, 0.2, hz * 2 + 4);
@@ -209,6 +210,31 @@ export function skyline(b: Build, world: World, mood: Mood) {
         b.box("plaster", x, 10, z, 9, 12, 7);
         b.gable("paint", x, 16, z, 9.8, 7.8, 3.8, true, 0x3a2f33);
       }
+      break;
+    }
+    case "island": {
+      // Surf where the sand goes under, whitecaps further out.
+      for (let i = 0; i < 420; i++) {
+        const a = hash(i, 1) * Math.PI * 2;
+        const near = i < 190;
+        const [s, c] = [Math.sin(a), Math.cos(a)];
+        const k = near ? Math.min(hx / Math.max(Math.abs(s), 1e-3), hz / Math.max(Math.abs(c), 1e-3)) + 13 + hash(i, 2) * 9 : 150 + hash(i, 2) * 300;
+        b.box("paint", cx + s * k, 0.61 + (i % 3) * 0.004, cz + c * k, 3 + hash(i, 3) * 7, 0.02, near ? 0.3 : 0.45, 0x9fb9bb, near ? a : 0.4 + hash(i, 4) * 0.3);
+      }
+      // Smaller rocks standing off it, and other islands in the haze.
+      ring(20, 56, 50, (x, z, r, a, i) => b.box("rock", x, r - 0.4, z, 4 + r * 7, 3 + r * 5, 4 + hash(i, 6) * 6, undefined, a * 3, r * 0.3, 0.2));
+      for (const [x, z, r, h] of [[-300, 170, 90, 34], [-210, 300, 120, 44], [90, 360, 110, 30], [340, 80, 100, 40], [260, -260, 130, 36], [-120, -350, 120, 28]] as const) {
+        b.ball("paint", cx + x, -8, cz + z, r, h, r * 0.7, 0x4f6a5e);
+        b.ball("paint", cx + x + r * 0.5, -8, cz + z + 12, r * 0.7, h * 0.7, r * 0.6, 0x5d7766);
+      }
+      // The light itself, out on the point where nobody can walk.
+      const lx = maxX - 8;
+      const lz = maxZ + 15;
+      b.box("rock", lx, 1, lz, 15, 5, 13, undefined, 0.5, 0.06, 0.05);
+      for (let k = 0; k < 6; k++) b.cyl("paint", [lx, 3 + k * 3.6, lz], [lx, 6.6 + k * 3.6, lz], 2.9 - k * 0.2, k % 2 ? 0xa83a28 : 0xe9e4d6, 2.7 - k * 0.2, 24);
+      b.cyl("paint", [lx, 24.6, lz], [lx, 25, lz], 2.5, 0x2a2f33, 2.5, 24);
+      b.cyl("glow", [lx, 25, lz], [lx, 27, lz], 1.1, [2.6, 2.1, 1.2], 1.1, 16);
+      b.cyl("paint", [lx, 27, lz], [lx, 29, lz], 1.7, 0xa83a28, 0.1, 20);
       break;
     }
     case "coast": {
