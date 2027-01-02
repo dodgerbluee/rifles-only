@@ -8,7 +8,7 @@
 import * as THREE from "three";
 import { Forge, KIND, finish, forgeMaterial, mix, rounded, smoothstep, type Finish, type V3 } from "./forge";
 
-export type RifleBuild = "kar" | "kar2" | "karscope" | "mosin";
+export type RifleBuild = "kar" | "karscope" | "mosin";
 
 /** Bore height, line of sight and the bolt's closed position, in millimetres. */
 export const BORE = 25;
@@ -28,8 +28,6 @@ export const FRONT_D = 500;
 const blued = finish(0x51565e, 0.3, 1, KIND.steel);
 const bluedDark = finish(0x3a3e45, 0.36, 1, KIND.steel);
 const bright = finish(0xaeaba4, 0.24, 1, KIND.steel);
-const park = finish(0x5a5e59, 0.56, 1, KIND.parkerised);
-const parkDark = finish(0x3e423c, 0.6, 1, KIND.parkerised);
 const brass = finish(0xcf9c4c, 0.3, 1, KIND.steel);
 const dark = finish(0x070808, 0.92, 0, KIND.steel);
 const hide = finish(0x4a2a17, 0.56, 0, KIND.leather, 0.35);
@@ -50,8 +48,6 @@ type Kit = {
 const KITS: Record<RifleBuild, Kit> = {
   // Oiled walnut, deep blue.
   kar: { wood: finish(0x6b4022, 0.36, 0, KIND.wood), guard: finish(0x613a20, 0.38, 0, KIND.wood), steel: blued, small: bluedDark, strap: hide },
-  // Late-war laminate under grey phosphate.
-  kar2: { wood: finish(0x7d6148, 0.5, 0, KIND.laminate), guard: finish(0x745a43, 0.52, 0, KIND.laminate), steel: park, small: parkDark, strap: web },
   // A sniper's rifle: near-black walnut.
   karscope: { wood: finish(0x452a1b, 0.32, 0, KIND.wood), guard: finish(0x3e2618, 0.34, 0, KIND.wood), steel: bluedDark, small: bluedDark, strap: hide },
   // Red shellac over birch.

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import * as THREE from "three";
-import { makeKar98, makeKar98Scoped, makeKar98Two, makeMosin, poseAmmo, poseBolt } from "../src/weapons.ts";
+import { makeKar98, makeKar98Scoped, makeMosin, poseAmmo, poseBolt } from "../src/weapons.ts";
 
-for (const make of [makeKar98, makeKar98Two, makeKar98Scoped, makeMosin]) {
+for (const make of [makeKar98, makeKar98Scoped, makeMosin]) {
   const view = make();
   const stock = view.root.getObjectByName("rifle-stock");
   const fittings = view.root.getObjectByName("rifle-fittings");

@@ -1,6 +1,6 @@
 /**
  * Dev-only bench: armory.html?view=hip|ads|close|lineup|bomb|knives
- * &gun=kar|kar2|karscope|mosin &bolt=0..1 &reload=0..1 &flash=1 &dot=1
+ * &gun=kar|karscope|mosin &bolt=0..1 &reload=0..1 &flash=1 &dot=1
  * &dist=3 &face=front|back|side &yaw= &pitch= &zoom= &tx=&ty=&tz=
  */
 import * as THREE from "three";
@@ -20,7 +20,6 @@ import {
   knifeWrist,
   makeKar98,
   makeKar98Scoped,
-  makeKar98Two,
   makeMosin,
   makeRightArm,
   poseAmmo,
@@ -86,7 +85,7 @@ if (studio) {
   }
 }
 
-const makers = { kar: makeKar98, kar2: makeKar98Two, karscope: makeKar98Scoped, mosin: makeMosin };
+const makers = { kar: makeKar98, karscope: makeKar98Scoped, mosin: makeMosin };
 const info: string[] = [];
 const count = (o: THREE.Object3D) => {
   let t = 0,
