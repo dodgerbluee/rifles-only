@@ -3,18 +3,24 @@ import type { World } from "../world";
 import { Build, hash } from "./build";
 import { Signs, type Sign } from "./signs";
 import { KINDS, type Kind } from "./surfaces";
+import { COVER_SIZE } from "../maps/layout";
 import type { Mood } from "./moods";
 import { skyline } from "./skyline";
 
 type Box = { x: number; y: number; z: number; w: number; h: number; d: number; kind: Kind; offset: boolean };
 
+const LOGS = COVER_SIZE.logs;
+const CANNON = COVER_SIZE.cannon;
 const STEEL = 0x23292e;
 const DARK = 0x0e1114;
 
 /** Each place builds with what it has: timber at the railhead, stone in the village, sheet iron at the harbor. */
 function cladding(kind: Kind, q: { y: number; h: number }, mood: Mood): Kind {
   const tall = q.y + q.h / 2 > 5;
-  if (mood.skyline === "rail" && kind === "brick") return "wood";
+  if (mood.skyline === "coast" && kind === "brick") return "lime";
+  if ((mood.skyline === "rail" || mood.skyline === "forest") && kind === "brick") return "wood";
+  // The one thing at a mill that must not burn is the boiler house.
+  if (mood.skyline === "forest" && kind === "plaster") return "brick";
   if (mood.skyline === "village" && kind === "brick") return "lime";
   if (mood.skyline === "harbor" && (kind === "lime" || kind === "brick") && tall) return "metal";
   if (mood.skyline === "quarry" && kind === "lime") return q.h < 0.6 && q.y > 1 ? "wood" : "rock";
@@ -92,8 +98,24 @@ export function dressMap(scene: THREE.Scene, world: World, mood: Mood) {
       crate(b, signs, q, mood);
       continue;
     }
+    if (q.kind === "wood" && Math.abs(q.h - LOGS[1]) < 0.01 && Math.abs(Math.max(q.w, q.d) - LOGS[0]) < 0.01) {
+      logs(b, q);
+      continue;
+    }
+    if (q.kind === "metal" && Math.abs(q.h - CANNON[1]) < 0.01 && Math.abs(Math.max(q.w, q.d) - CANNON[0]) < 0.01) {
+      cannon(b, q, (maxZ + minZ) / 2, (maxX + minX) / 2);
+      continue;
+    }
     if (q.kind === "leaf") {
       pine(b, q);
+      continue;
+    }
+    // Out in the woods every building wears a tin roof. Nobody can get up there to miss the flat one.
+    if (mood.skyline === "forest" && q.kind === "wood" && q.h < 0.2 && top > 2.95 && Math.min(q.w, q.d) > 5) {
+      const alongX = q.w >= q.d;
+      b.box("wood", q.x, q.y, q.z, q.w, q.h, q.d);
+      b.gable("metal", q.x, top - 0.08, q.z, q.w + 1.3, q.d + 1.3, Math.min(q.w, q.d) * 0.27, alongX);
+      eaves(b, q.x, top - 0.1, q.z, q.w + 1.3, q.d + 1.3, alongX, mood);
       continue;
     }
     // Sheet roofs nobody can stand on become pitched ones.
@@ -109,10 +131,22 @@ export function dressMap(scene: THREE.Scene, world: World, mood: Mood) {
     if (mood.skyline === "quarry" && q.kind === "lime" && q.h < 0.6 && top > 1.2 && Math.min(q.w, q.d) > 1.6) deck(b, q, solid);
     if (q.kind === "metal" && q.h > 2 && q.w > 10) hull(b, q);
 
+    const edge = Math.max(q.w, q.d) > 50 && q.h > 2;
+    if (edge && mood.skyline === "coast") {
+      battlement(b, q, top);
+      continue;
+    }
+    if (edge && mood.skyline === "forest") {
+      palisade(b, q, top);
+      continue;
+    }
+
     const masonry = q.kind === "brick" || q.kind === "plaster" || q.kind === "lime";
     if (!masonry || q.h < 1.9) continue;
     const bulk = Math.min(q.w, q.d) > 3 && top > 5.5 && !roofed(q.x, top + 0.02, q.z);
-    const open = !solid(q.x, top + 0.12, q.z, q) && !roofed(q.x, top + 0.1, q.z);
+    // The fort's gun terrace is floor, not a wall to be capped.
+    const terrace = mood.skyline === "coast" && Math.min(q.w, q.d) > 3;
+    const open = !terrace && !solid(q.x, top + 0.12, q.z, q) && !roofed(q.x, top + 0.1, q.z);
     if (open) {
       const stone = q.kind === "brick" ? 0x59595a : 0x8d8069;
       b.box("paint", q.x, top - 0.05, q.z, q.w + 0.12, 0.1, q.d + 0.12, stone);
@@ -121,7 +155,7 @@ export function dressMap(scene: THREE.Scene, world: World, mood: Mood) {
         b.box("snow", q.x, top + 0.035, q.z, q.w + 0.1, 0.09, q.d + 0.1);
       }
     }
-    if (bulk) roof(b, q, top, mood);
+    if (bulk && !terrace) roof(b, q, top, mood);
 
     for (const [nx, nz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
       const span = nx ? q.d : q.w;
@@ -203,6 +237,110 @@ export function dressMap(scene: THREE.Scene, world: World, mood: Mood) {
   return { build: b, signs, halos };
 }
 
+/** Trunks laid in courses, filling the box that stops the bullet. */
+function logs(b: Build, q: Box) {
+  const alongX = q.w > q.d;
+  const L = Math.max(q.w, q.d);
+  const W = Math.min(q.w, q.d);
+  const foot = q.y - q.h / 2;
+  const r = 0.37;
+  // A dark core, so there is no seeing daylight through a stack that stops a round.
+  b.box("paint", q.x, q.y, q.z, alongX ? L - 0.5 : W - 0.6, q.h - 0.4, alongX ? W - 0.6 : L - 0.5, 0x17110c);
+  for (let row = 0; row < 3; row++) {
+    for (let i = 0; i < 3; i++) {
+      const R = r * (0.92 + 0.14 * hash(q.x, q.z, row, i));
+      const s = (i - 1) * (W / 2 - r);
+      const y = foot + r + row * ((q.h - r * 2) / 2);
+      const e = L / 2 - 0.16 * hash(q.z, row, i);
+      const P = (a: number): [number, number, number] => (alongX ? [q.x + a, y, q.z + s] : [q.x + s, y, q.z + a]);
+      const bark = [0x4a3626, 0x3d2c20, 0x574030][Math.floor(hash(row, i, q.x) * 3)]!;
+      b.cyl("paint", P(-e), P(e), R, bark, R * 0.94, 14);
+      // Sawn ends: pale wood and a darker heart.
+      for (const t of [-1, 1]) {
+        b.cyl("paint", P(t * e), P(t * (e + 0.012)), R * 0.88, 0xb98f5c, R * 0.88, 14);
+        b.cyl("paint", P(t * e), P(t * (e + 0.018)), R * 0.5, 0xa67a48, R * 0.5, 12);
+        b.cyl("paint", P(t * e), P(t * (e + 0.024)), R * 0.14, 0x7c5630, R * 0.14, 8);
+      }
+    }
+  }
+  // Stakes hold the stack.
+  for (const a of [-L * 0.3, L * 0.3]) {
+    for (const s of [-1, 1]) {
+      const x = q.x + (alongX ? a : s * (W / 2 - 0.02));
+      const z = q.z + (alongX ? s * (W / 2 - 0.02) : a);
+      b.box("wood", x, foot + 1.05, z, 0.1, 2.1, 0.1);
+    }
+  }
+}
+
+/** Garrison gun on a truck carriage, muzzle to the nearest wall. */
+function cannon(b: Build, q: Box, cz: number, cx: number) {
+  const alongX = q.w > q.d;
+  const f = alongX ? (q.x < cx ? -1 : 1) : q.z < cz ? -1 : 1;
+  const foot = q.y - q.h / 2;
+  const P = (a: number, y: number, s: number): [number, number, number] => (alongX ? [q.x + a * f, foot + y, q.z + s] : [q.x + s, foot + y, q.z + a * f]);
+  const box = (k: "wood" | "paint", a: number, y: number, s: number, l: number, h: number, w: number, c?: number) => {
+    const p = P(a, y, s);
+    b.box(k, p[0], p[1], p[2], alongX ? l : w, h, alongX ? w : l, c);
+  };
+  const iron = 0x1a1d20;
+  const red = 0x6b2418;
+  box("paint", -0.35, 0.34, 0, 1.9, 0.16, 0.86, red);
+  for (const s of [-1, 1]) {
+    // Stepped cheeks.
+    for (const [a, l, h] of [[0.2, 0.8, 0.62], [-0.45, 0.6, 0.46], [-0.98, 0.56, 0.3]] as const) box("paint", a, 0.3 + h / 2, s * 0.42, l, h, 0.13, red);
+    for (const a of [0.3, -1.02]) {
+      b.cyl("paint", P(a, 0.24, s * 0.46), P(a, 0.24, s * 0.64), 0.24, 0x3a2a1c, 0.24, 18);
+      b.cyl("paint", P(a, 0.24, s * 0.46), P(a, 0.24, s * 0.65), 0.07, iron, 0.07, 10);
+    }
+    b.cyl("paint", P(0.22, 0.83, s * 0.2), P(0.22, 0.83, s * 0.5), 0.07, iron, 0.07, 10);
+  }
+  // Barrel: breech, tube, muzzle swell.
+  b.cyl("paint", P(-1.2, 0.8, 0), P(-0.3, 0.84, 0), 0.27, iron, 0.25, 20);
+  b.cyl("paint", P(-0.3, 0.84, 0), P(1.3, 0.92, 0), 0.24, iron, 0.165, 20);
+  b.cyl("paint", P(1.26, 0.918, 0), P(1.48, 0.93, 0), 0.19, iron, 0.215, 20);
+  b.cyl("paint", P(1.478, 0.93, 0), P(1.486, 0.93, 0), 0.1, 0x050505, 0.1, 14);
+  for (const a of [-1.16, -0.3, 0.35]) b.cyl("paint", P(a - 0.04, 0.82 + (a + 1.2) * 0.045, 0), P(a + 0.04, 0.82 + (a + 1.2) * 0.045, 0), 0.285 - (a + 1.2) * 0.02, iron, 0.285 - (a + 1.2) * 0.02, 20);
+  const k = P(-1.36, 0.79, 0);
+  b.ball("paint", k[0], k[1], k[2], 0.1, 0.1, 0.1, iron);
+}
+
+/** Sea wall: a string course, merlons and deep footings. They stand on top of the wall, out of anyone's reach. */
+function battlement(b: Build, q: Box, top: number) {
+  const alongX = q.w > q.d;
+  const L = Math.max(q.w, q.d);
+  const at = (a: number, y: number, l: number, h: number, t: number, kind: "lime" | "rock" = "lime") => b.box(kind, q.x + (alongX ? a : 0), y, q.z + (alongX ? 0 : a), alongX ? l : t, h, alongX ? t : l);
+  at(0, top - 0.1, L + 0.5, 0.2, 0.7);
+  at(0, top - 0.75, L + 0.1, 0.12, 0.44);
+  at(0, 0.22, L, 0.44, 0.5);
+  const n = Math.round(L / 2.6);
+  for (let i = 0; i < n; i++) {
+    const a = ((i + 0.5) / n - 0.5) * L;
+    at(a, top + 0.36, 1.35, 0.72, 0.5);
+    at(a, top + 0.76, 1.5, 0.1, 0.64);
+  }
+  // Buttresses between the merlons, shallow enough to brush past.
+  for (let a = -L / 2 + 4; a < L / 2 - 2; a += 7.8) at(a, top / 2, 0.9, top, 0.46);
+}
+
+/** Split-log fence with posts and rails. */
+function palisade(b: Build, q: Box, top: number) {
+  const alongX = q.w > q.d;
+  const L = Math.max(q.w, q.d);
+  const n = Math.round(L / 0.46);
+  for (let i = 0; i <= n; i++) {
+    const a = (i / n - 0.5) * L;
+    const r = hash(q.x + a, q.z);
+    const x = q.x + (alongX ? a : 0);
+    const z = q.z + (alongX ? 0 : a);
+    const h = top + 0.1 + r * 0.4;
+    const c = [0x54402d, 0x463425, 0x604a35][Math.floor(r * 3)]!;
+    b.cyl("paint", [x, 0, z], [x, h, z], 0.235, c, 0.22, 9);
+    b.cyl("paint", [x, h, z], [x, h + 0.34, z], 0.22, 0x8a6a44, 0.02, 9);
+  }
+  for (const y of [0.9, 2.9]) b.box("wood", q.x, y, q.z, alongX ? L : 0.52, 0.2, alongX ? 0.52 : L);
+}
+
 type Plate = (bucket: "paint" | "glow" | "metal" | "snow", a: number, y: number, len: number, h: number, thick: number, color: number | readonly number[], out?: number) => void;
 
 /** A quarry gangway: steel edge beams, cross joists, and pipe legs where they reach clear ground. */
@@ -228,7 +366,7 @@ function deck(b: Build, q: Box, solid: (x: number, y: number, z: number, s?: Box
 }
 
 function window_(b: Build, plate: Plate, a: number, y: number, lit: boolean, r: number, mood: Mood, kind: Kind) {
-  if (mood.skyline === "village" || mood.skyline === "rail" || mood.skyline === "desert" || mood.skyline === "quarry") {
+  if (mood.skyline === "village" || mood.skyline === "rail" || mood.skyline === "desert" || mood.skyline === "quarry" || mood.skyline === "coast" || mood.skyline === "forest") {
     cottage(plate, a, y, lit, r, mood);
     return;
   }
@@ -255,7 +393,7 @@ function cottage(plate: Plate, a: number, y: number, lit: boolean, r: number, mo
   const w = 0.78;
   const h = 1.36;
   const place = mood.skyline;
-  const trim = place === "village" ? 0xb9ab8e : place === "rail" ? 0x5b4a38 : 0x7a5f42;
+  const trim = place === "village" ? 0xb9ab8e : place === "rail" || place === "forest" ? 0x5b4a38 : 0x7a5f42;
   plate("paint", a, y, w + 0.22, h + 0.22, 0.03, trim);
   if (lit) for (const v of [-0.34, 0.34]) plate("glow", a, y + v, w, h / 2 - 0.03, 0.036, mood.window.map((c) => c * (0.5 + 0.5 * hash(r * 77, v))));
   else plate("paint", a, y, w, h, 0.036, 0x121a22);
@@ -268,6 +406,9 @@ function cottage(plate: Plate, a: number, y: number, lit: boolean, r: number, mo
       for (let k = -0.55; k < 0.6; k += 0.14) plate("paint", a + s * (w / 2 + 0.33), y + k, 0.34, 0.05, 0.068, c);
     }
     plate("paint", a, y - h / 2 - 0.16, w + 0.3, 0.1, 0.14, 0x8f8268);
+  } else if (place === "forest") {
+    plate("paint", a, y + h / 2 + 0.17, w + 0.44, 0.1, 0.18, trim);
+    plate("paint", a, y - h / 2 - 0.15, w + 0.34, 0.08, 0.14, trim);
   } else if (place === "rail") {
     if (!lit) for (let k = 0; k < 3; k++) plate("paint", a, y - 0.42 + k * 0.42, w + 0.3, 0.17, 0.085, 0x6a5844);
     plate("snow", a, y + h / 2 + 0.17, w + 0.4, 0.07, 0.16, SNOW);
@@ -566,6 +707,12 @@ function lamps(b: Build, lights: THREE.PointLight[], loose: THREE.Mesh[], mood: 
   const tint = new THREE.Color(...mood.lamp.color);
   const poles: THREE.Vector3[] = [];
   void loose;
+  // The cord stops at the ceiling.
+  const drop = (p: THREE.Vector3) => {
+    let d = 0;
+    while (d < 1 && !solid(p.x, p.y + 0.1 + d, p.z)) d += 0.05;
+    return d;
+  };
   for (const l of lights) {
     const p = l.position;
     const post = !l.userData.wall && p.y > 2.9 && p.y < 3.5 && !solid(p.x, p.y, p.z);
@@ -587,7 +734,7 @@ function lamps(b: Build, lights: THREE.PointLight[], loose: THREE.Mesh[], mood: 
       p.set(p.x + dx, top - 0.22, p.z + dz);
       poles.push(new THREE.Vector3(p.x - dx, top, p.z - dz));
     } else {
-      if (!l.userData.wall) b.cyl("paint", [p.x, p.y + 0.1, p.z], [p.x, p.y + 1.1, p.z], 0.012, DARK, 0.012, 5);
+      if (!l.userData.wall) b.cyl("paint", [p.x, p.y + 0.1, p.z], [p.x, p.y + 0.1 + drop(p), p.z], 0.012, DARK, 0.012, 5);
       b.cyl("paint", [p.x, p.y + 0.02, p.z], [p.x, p.y + 0.2, p.z], 0.26, 0x2f3a36, 0.05, 18);
       b.ball("glow", p.x, p.y, p.z, 0.08, 0.09, 0.08, mood.lamp.color.map((c) => c * 14));
       p.y -= 0.15;

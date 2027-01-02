@@ -1373,7 +1373,7 @@ export function itemBox(spec: LayoutSpec, item: StudioItem): { x: number; y: num
   if (item.kind === "cover") {
     const c = spec.cover?.[item.i];
     if (!c) return null;
-    const [sx, sy, sz] = ghostSize(c.kind, 12, 10);
+    const [sx, sy, sz] = ghostSize(c.kind as ToolId, 12, 10);
     const y0 = c.y ?? 0;
     return { x: c.x, y: y0 + sy / 2, z: c.z, sx, sy, sz };
   }
