@@ -289,7 +289,7 @@ export function surfaceMaterial(kind: Kind, tex: Record<Kind, Baked>, mood: Mood
         col*=1.-.42*foot; float run=an.y<.5?smoothstep(.5,.86,vn(vec2(p.x*5.,p.y*.35+4.))):0.; col*=1.-.24*run;`
         }
         vec3 nn=normalize(wn-T*g.x-B*g.y);
-        ${paint ? "col=vColor*(.8+.22*vn(p*.8)+.1*vn(p*vec2(7.,.8))+.08*ht); ro=.45+.25*vn(p*1.1+8.); me=0.; ao=1.; nn=normalize(wn-T*g.x*.35-B*g.y*.35);" : ""}
+        ${paint ? "col=vColor.rgb*(.8+.22*vn(p*.8)+.1*vn(p*vec2(7.,.8))+.08*ht); ro=.45+.25*vn(p*1.1+8.); me=0.; ao=1.; nn=normalize(wn-T*g.x*.35-B*g.y*.35);" : ""}
         // Standing water collects in the low parts of the relief.
         float flatUp=smoothstep(.9,.98,wn.y);
         float pool=0.;
