@@ -484,6 +484,170 @@ body.dead:not(.bestplay) #hitmark {
   to { transform: none; opacity: 1; }
 }
 
+/* ---------- Awareness: who hit you, your side, the sites ---------- */
+
+#hurt-dir,
+#marks {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+body.started:not(.dead):not(.bestplay):not(.podium):not(.paused):not(.settings) :is(#hurt-dir, #marks) {
+  visibility: visible;
+}
+
+/* A slice of a ring round the crosshair, turned to face whoever fired. */
+#hurt-dir i {
+  --w: 1;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 46vh;
+  height: 46vh;
+  margin: -23vh;
+  border-radius: 50%;
+  opacity: 0;
+  background: conic-gradient(from -24deg, transparent, rgba(255, 81, 70, 0.95) 24deg, transparent 48deg);
+  mask: radial-gradient(closest-side, transparent calc(97% - 9% * var(--w)), #000 calc(98% - 9% * var(--w)), #000 99%, transparent);
+}
+
+#hurt-dir i.on {
+  animation: struck 0.3s var(--ease);
+}
+
+@keyframes struck {
+  from { scale: 1.3; }
+  to { scale: 1; }
+}
+
+.mk {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: grid;
+  justify-items: center;
+  width: 0;
+  font-size: 0.82rem;
+  line-height: 1.1;
+  white-space: nowrap;
+  text-shadow: var(--legible);
+  will-change: transform;
+}
+
+.mk > * {
+  grid-column: 1;
+  justify-self: center;
+}
+
+.mk b { font-weight: 650; }
+.mk b:empty,
+.mk span:empty { display: none; }
+.mk span { font-size: 0.74rem; color: var(--bone-2); font-variant-numeric: tabular-nums; }
+
+.mk.mate { translate: 0 -1.5rem; color: var(--stone); }
+.mk.mate[data-team="ember"] { color: #ff9a78; }
+.mk.mate i {
+  order: 2;
+  margin-top: 0.2rem;
+  border: 0.3rem solid transparent;
+  border-top-color: currentColor;
+  border-bottom: 0;
+  filter: drop-shadow(0 0 1px rgba(9, 13, 20, 0.9));
+}
+
+.mk:is(.site, .wire, .frag) { translate: 0 -0.9rem; }
+
+.mk.site b {
+  display: grid;
+  place-items: center;
+  width: 1.55rem;
+  height: 1.55rem;
+  margin-bottom: 0.2rem;
+  border: 2px solid var(--amber);
+  background: rgba(9, 13, 20, 0.55);
+  color: var(--amber);
+  font-size: 1rem;
+}
+
+.mk.wire i {
+  width: 1.05rem;
+  height: 0.72rem;
+  margin-bottom: 0.3rem;
+  background: var(--amber);
+  box-shadow: 0 0 0 2px rgba(9, 13, 20, 0.7), 0 0 1rem rgba(242, 163, 60, 0.7);
+}
+.mk.wire b { color: var(--amber-hi); }
+
+.mk.frag i {
+  width: 1.7rem;
+  height: 1.7rem;
+  margin-bottom: 0.25rem;
+  border-radius: 50%;
+  border: 3px solid var(--alarm);
+  background: radial-gradient(circle, var(--alarm) 24%, rgba(9, 13, 20, 0.6) 27%);
+  animation: fuse 0.32s ease-in-out infinite alternate;
+}
+.mk.frag b { color: #ffb3ad; }
+
+@keyframes fuse {
+  from { scale: 0.86; }
+  to { scale: 1.12; }
+}
+
+#callout {
+  position: fixed;
+  left: 50%;
+  top: 23%;
+  z-index: 11;
+  display: grid;
+  justify-items: center;
+  gap: 0.25rem;
+  transform: translateX(-50%);
+  pointer-events: none;
+  opacity: 0;
+  text-align: center;
+  text-shadow: var(--legible);
+}
+
+#callout b {
+  font-size: 2.9rem;
+  font-stretch: 62%;
+  font-weight: 700;
+  line-height: 0.92;
+  text-transform: uppercase;
+}
+
+#callout span { font-size: 1.1rem; font-weight: 600; color: var(--amber-hi); }
+#callout.on { animation: callout 3s var(--ease) both; }
+
+@keyframes callout {
+  0% { opacity: 0; transform: translate(-50%, 0) scale(1.18); }
+  9%, 78% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -0.4rem) scale(1); }
+}
+
+#hitmark.hit { animation: tick-in 0.14s var(--ease); }
+
+@keyframes tick-in {
+  from { scale: 1.65; }
+  to { scale: 1; }
+}
+
+#kill-note .chain {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--amber-hi);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #hurt-dir i.on,
+  #hitmark.hit,
+  .mk.frag i { animation: none; }
+}
+
 /* ---------- Match HUD ---------- */
 
 #hud-left,
@@ -1719,14 +1883,12 @@ select:focus-visible {
 }
 
 .locker-hint,
-.locker-slot-hint,
 .home-lead,
 .admin-hint {
   color: var(--bone-2);
 }
 
-.locker-hint,
-.locker-slot-hint {
+.locker-hint {
   font-size: 0.92rem;
 }
 
@@ -2592,10 +2754,6 @@ body:is(.locker, .settings-model).locker-drag #view {
   gap: 0.15rem 1.1rem;
 }
 
-.locker-secs-div {
-  display: none;
-}
-
 .locker-secs button {
   padding: 0.25rem 0;
   border-bottom: 2px solid transparent;
@@ -2615,8 +2773,66 @@ body:is(.locker, .settings-model).locker-drag #view {
 
 .locker-opts {
   display: grid;
+  gap: 0.6rem;
+}
+
+.locker-slot {
+  display: flex;
+  gap: 0.6rem;
+  margin: 0.5rem 0 0;
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.locker-slot span {
+  font-weight: 450;
+  color: var(--bone-2);
+}
+
+.locker-tiles {
+  display: grid;
   grid-template-columns: repeat(auto-fill, minmax(6.4rem, 1fr));
   gap: 0.5rem;
+}
+
+.locker-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.locker-chips button {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  background: var(--chip);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 18%);
+}
+
+.locker-chips button:hover {
+  box-shadow: inset 0 0 0 2px var(--line-2);
+}
+
+.locker-chips button.on {
+  outline: 2px solid var(--amber);
+  outline-offset: 3px;
+}
+
+#locker-random {
+  padding: 0.5rem 0.9rem;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  font-weight: 600;
+}
+
+#locker-random:hover {
+  box-shadow: inset 0 0 0 1px var(--amber);
+}
+
+.locker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
 }
 
 .locker-opt-tile {
@@ -2629,6 +2845,11 @@ body:is(.locker, .settings-model).locker-drag #view {
   width: 100%;
   aspect-ratio: 1;
   object-fit: cover;
+  background: #141920;
+}
+
+.locker-opt-tile img:not([src]) {
+  opacity: 0;
 }
 
 .locker-opt-tile span {

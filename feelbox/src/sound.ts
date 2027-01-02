@@ -2,16 +2,23 @@
  * Synthesised battlefield audio: layered rifle reports with distance, delay and
  * an outdoor tail, plus a weather bed. No samples to download or license.
  */
+import type { Solid } from "./surface";
+
 type Ear = { x: number; y: number; z: number; yaw: number };
 export type Place = "open" | "rain" | "night" | "stone";
 
 let ctx: AudioContext | null = null;
 let master: GainNode;
 let wet: GainNode;
+/** Everything passes through here, so a close blast can take your hearing. */
+let ears: BiquadFilterNode;
+let out2: AudioNode;
 let bed: { gain: GainNode; stop: () => void } | null = null;
 let volume = 0.7;
 let noise: AudioBuffer;
 const ear: Ear = { x: 0, y: 0, z: 0, yaw: 0 };
+
+const OPEN_EARS = 20000;
 
 function boot(c: AudioContext) {
   if (ctx === c) return;
@@ -23,7 +30,12 @@ function boot(c: AudioContext) {
   squash.release.value = 0.22;
   master = c.createGain();
   master.gain.value = volume;
-  master.connect(squash).connect(c.destination);
+  ears = c.createBiquadFilter();
+  ears.type = "lowpass";
+  ears.frequency.value = OPEN_EARS;
+  ears.Q.value = 0.3;
+  master.connect(ears).connect(squash).connect(c.destination);
+  out2 = squash;
   noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
   const n = noise.getChannelData(0);
   for (let i = 0; i < n.length; i++) n[i] = Math.random() * 2 - 1;
@@ -89,7 +101,7 @@ function thump(at: number, dur: number, gain: number, from: number, to: number, 
 }
 
 /** Position a sound: pan, air absorption, falloff and travel time. */
-function placed(x: number, z: number, reach: number) {
+function placed(x: number, z: number, reach: number, behindWall = false) {
   const c = ctx!;
   const dx = x - ear.x;
   const dz = z - ear.z;
@@ -99,7 +111,7 @@ function placed(x: number, z: number, reach: number) {
   pan.pan.value = side * 0.8;
   const air = c.createBiquadFilter();
   air.type = "lowpass";
-  air.frequency.value = 18000 * Math.exp(-d / 26) + 700;
+  air.frequency.value = behindWall ? 620 : 18000 * Math.exp(-d / 26) + 700;
   const g = c.createGain();
   g.gain.value = 1 / (1 + (d / reach) ** 1.35);
   g.connect(air).connect(pan);
@@ -158,11 +170,255 @@ export function snapPast(c: AudioContext, side: number, near: number) {
   window.setTimeout(() => pan.disconnect(), 600);
 }
 
-export function strike(c: AudioContext, x: number, z: number) {
+/** A round going into something, and what it was. */
+export function strike(c: AudioContext, x: number, z: number, what: Solid = "stone") {
   boot(c);
-  const p = placed(x, z, 5);
-  burst(p.at, 0.05, 0.5, "bandpass", 2400, 900, p.out, 1.2);
-  burst(p.at + 0.03, 0.22, 0.12, "bandpass", 900, 400, p.out);
+  const { out, at } = placed(x, z, 5);
+  if (what === "metal") {
+    const hz = 900 + Math.random() * 900;
+    burst(at, 0.03, 0.8, "highpass", 3000, 2000, out);
+    ping(at, hz, 0.45, 0.3, out);
+    if (Math.random() < 0.55) whine(at + 0.02, out);
+    return;
+  }
+  if (what === "wood") {
+    burst(at, 0.035, 0.9, "bandpass", 1500, 700, out, 1.5);
+    thump(at, 0.09, 0.8, 260, 110, out);
+    for (let i = 0; i < 3; i++) burst(at + 0.03 + Math.random() * 0.08, 0.02, 0.28, "bandpass", 2300 + Math.random() * 1600, 1500, out, 4);
+    return;
+  }
+  if (what === "snow" || what === "sand" || what === "dirt" || what === "grass") {
+    thump(at, 0.1, 0.8, 170, 60, out);
+    burst(at, 0.16, 0.55, "lowpass", what === "snow" ? 2600 : 1400, 240, out);
+    return;
+  }
+  burst(at, 0.05, 0.6, "bandpass", 2400, 900, out, 1.2);
+  burst(at + 0.03, 0.22, 0.14, "bandpass", 900, 400, out);
+  for (let i = 0; i < 3; i++) burst(at + 0.09 + Math.random() * 0.22, 0.02, 0.12, "bandpass", 2600 + Math.random() * 1800, 1900, out, 5);
+  if (Math.random() < 0.22) whine(at + 0.02, out);
+}
+
+/** A ricochet going away. */
+function whine(at: number, out: AudioNode) {
+  const c = ctx!;
+  const o = c.createOscillator();
+  const g = c.createGain();
+  const hz = 2100 + Math.random() * 1500;
+  o.type = "sawtooth";
+  o.frequency.setValueAtTime(hz, at);
+  o.frequency.exponentialRampToValueAtTime(hz * 0.36, at + 0.42);
+  const f = c.createBiquadFilter();
+  f.type = "bandpass";
+  f.Q.value = 9;
+  f.frequency.setValueAtTime(hz, at);
+  f.frequency.exponentialRampToValueAtTime(hz * 0.36, at + 0.42);
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.linearRampToValueAtTime(0.16, at + 0.03);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + 0.42);
+  o.connect(f).connect(g).connect(out);
+  o.start(at);
+  o.stop(at + 0.45);
+}
+
+/* ---------- Boots ---------- */
+
+function boot1(at: number, k: number, what: Solid, out: AudioNode) {
+  const v = 0.9 + Math.random() * 0.2;
+  if (what === "snow") {
+    // Crust first, then the pack squeaking down.
+    for (let i = 0; i < 5; i++) burst(at + i * 0.019 + Math.random() * 0.008, 0.035, 0.34 * k, "bandpass", (1500 + i * 260) * v, 900, out, 1.6);
+    thump(at, 0.07, 0.3 * k, 105, 55, out);
+  } else if (what === "wood") {
+    thump(at, 0.1, 0.8 * k, 165 * v, 78, out);
+    burst(at, 0.03, 0.5 * k, "bandpass", 720 * v, 430, out, 3);
+    burst(at + 0.05, 0.03, 0.2 * k, "bandpass", 1250 * v, 800, out, 3);
+  } else if (what === "metal") {
+    ping(at, 236 * v, 0.28, 0.2 * k, out);
+    burst(at, 0.025, 0.5 * k, "bandpass", 1900 * v, 1100, out, 2);
+    thump(at, 0.07, 0.4 * k, 130, 70, out);
+  } else if (what === "sand" || what === "dirt" || what === "grass") {
+    burst(at, 0.09, 0.5 * k, "lowpass", (what === "sand" ? 1500 : 950) * v, 240, out);
+    burst(at + 0.04, 0.08, (what === "grass" ? 0.24 : 0.12) * k, "bandpass", 3100 * v, 1900, out, 0.9);
+    thump(at, 0.07, 0.4 * k, 100, 52, out);
+  } else {
+    burst(at, 0.022, 0.5 * k, "bandpass", 1750 * v, 1000, out, 1.6);
+    burst(at, 0.07, 0.55 * k, "lowpass", 640 * v, 150, out);
+    burst(at + 0.045, 0.03, 0.2 * k, "bandpass", 2400 * v, 1500, out, 2);
+  }
+}
+
+/** Your own boots. */
+export function ownStep(c: AudioContext, what: Solid, k: number, side: number) {
+  boot(c);
+  const pan = c.createStereoPanner();
+  pan.pan.value = side * 0.16;
+  pan.connect(master);
+  boot1(c.currentTime, 0.2 * k, what, pan);
+  window.setTimeout(() => pan.disconnect(), 700);
+}
+
+/** Someone else's. Louder than your own, because you need to hear them. */
+export function farStep(c: AudioContext, x: number, z: number, what: Solid, k: number, behindWall: boolean) {
+  boot(c);
+  if (Math.hypot(x - ear.x, z - ear.z) > 30) return;
+  const { out, at } = placed(x, z, 5.5, behindWall);
+  boot1(at, 0.85 * k, what, out);
+}
+
+/** Coming down from a jump. */
+export function land(c: AudioContext, what: Solid, k: number) {
+  boot(c);
+  const t = c.currentTime;
+  thump(t, 0.13, 0.5 * k, 110, 42, master);
+  boot1(t, 0.5 * k, what, master);
+  boot1(t + 0.035, 0.34 * k, what, master);
+}
+
+/* ---------- Hands on the rifle ---------- */
+
+/** Bolt back, clip in the guide, five rounds thumbed down, clip away, bolt home. Same beats as the animation. */
+export function reloadWork(c: AudioContext, dur: number, rounds: number) {
+  boot(c);
+  const bus = c.createGain();
+  bus.connect(master);
+  const t = c.currentTime;
+  const at = (k: number) => t + dur * k;
+  const metal = (k: number, hz: number, g: number, len = 0.03) => {
+    burst(at(k), len, g, "bandpass", hz, hz * 0.7, bus, 3.5);
+    burst(at(k), 0.008, g * 0.7, "highpass", 4200, 3000, bus);
+  };
+  metal(0.05, 2200, 0.3);
+  metal(0.13, 1450, 0.34, 0.07);
+  burst(at(0.2), 0.09, 0.07, "bandpass", 1900, 900, bus, 0.8);
+  metal(0.33, 3100, 0.34);
+  const n = Math.max(1, Math.min(5, rounds));
+  for (let i = 0; i < n; i++) {
+    const k = 0.38 + (0.26 * (i + 0.5)) / n;
+    metal(k, 1700 + i * 130, 0.2, 0.022);
+    thump(at(k), 0.03, 0.14, 240, 150, bus);
+  }
+  ping(at(0.7), 2450, 0.22, 0.06, bus);
+  ping(at(0.86), 3300, 0.16, 0.035, bus);
+  metal(0.82, 1700, 0.34, 0.06);
+  metal(0.95, 2850, 0.42);
+  let live = true;
+  const off = () => {
+    if (!live) return;
+    live = false;
+    bus.gain.setTargetAtTime(0, c.currentTime, 0.015);
+    window.setTimeout(() => bus.disconnect(), 200);
+  };
+  window.setTimeout(off, dur * 1000 + 500);
+  /** Cut short, by a death or a change of weapon. */
+  return off;
+}
+
+/** Sling, cloth and a hand closing on wood, or steel leaving leather. */
+export function drawUp(c: AudioContext, what: "rifle" | "knife" | "nade") {
+  boot(c);
+  const t = c.currentTime;
+  burst(t, 0.13, 0.085, "bandpass", 900, 2100, master, 0.8);
+  if (what === "knife") {
+    burst(t + 0.06, 0.16, 0.12, "bandpass", 3600, 6200, master, 5);
+    ping(t + 0.16, 3900, 0.3, 0.022, master);
+  } else if (what === "nade") click(t + 0.12, 2700, 0.1, master);
+  else {
+    burst(t + 0.14, 0.04, 0.3, "bandpass", 640, 420, master, 2.5);
+    click(t + 0.19, 1900, 0.09, master);
+  }
+}
+
+export function dryFire(c: AudioContext) {
+  boot(c);
+  click(c.currentTime, 2400, 0.24, master);
+}
+
+/* ---------- Telling you what you did ---------- */
+
+/** Your round landed. */
+export function hitTick(c: AudioContext, head: boolean) {
+  boot(c);
+  const t = c.currentTime;
+  burst(t, 0.018, 0.6, "bandpass", 3000, 2100, master, 1.4);
+  thump(t, 0.05, 0.5, 420, 210, master);
+  if (head) ping(t + 0.004, 2093, 0.3, 0.17, master);
+}
+
+/** It was the last one they needed. Each in a chain sits a step higher. */
+export function killThud(c: AudioContext, head: boolean, chain: number) {
+  boot(c);
+  const t = c.currentTime + 0.05;
+  const up = 2 ** ([0, 2, 4, 7, 12][Math.min(4, Math.max(0, chain - 1))]! / 12);
+  thump(t, 0.2, 0.85, 135, 46, master);
+  burst(t, 0.05, 0.4, "lowpass", 1700, 300, master);
+  ping(t + 0.02, 659.3 * up, 0.5, 0.1, master);
+  ping(t + 0.1, 987.8 * up, head ? 0.9 : 0.6, head ? 0.14 : 0.09, master);
+}
+
+/** A round has gone into you. */
+export function takeHit(c: AudioContext, k: number) {
+  boot(c);
+  const t = c.currentTime;
+  thump(t, 0.16, 1.3 * k, 120, 40, master);
+  burst(t, 0.07, 0.9 * k, "lowpass", 1500, 220, master);
+  burst(t + 0.015, 0.05, 0.3 * k, "bandpass", 2600, 1400, master, 1.5);
+}
+
+/** Two beats of a frightened heart. */
+export function heartbeat(c: AudioContext, k: number) {
+  boot(c);
+  const t = c.currentTime;
+  thump(t, 0.13, 0.75 * k, 68, 38, master);
+  thump(t + 0.19, 0.15, 0.5 * k, 60, 34, master);
+}
+
+/** Ears ring and the world goes dull. `k` 0..1. */
+export function deafen(c: AudioContext, k: number) {
+  boot(c);
+  if (k < 0.08) return;
+  const t = c.currentTime;
+  const hold = 0.25 + k * 1.1;
+  const f = ears.frequency;
+  f.cancelScheduledValues(t);
+  f.setValueAtTime(Math.max(260, 2600 * (1 - k)), t);
+  f.setValueAtTime(Math.max(260, 2600 * (1 - k)), t + hold);
+  f.exponentialRampToValueAtTime(OPEN_EARS, t + hold + 1.2 + k * 2.2);
+  for (const hz of [3950, 3962]) {
+    const o = c.createOscillator();
+    const g = c.createGain();
+    o.frequency.value = hz;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.03 * k * volume, t + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + hold + 1 + k * 2.4);
+    o.connect(g).connect(out2);
+    o.start(t);
+    o.stop(t + hold + 1.1 + k * 2.4);
+  }
+}
+
+/** You are the last one up. Low strings, one held breath. */
+export function lastUp(c: AudioContext) {
+  boot(c);
+  const { out, at } = placed(ear.x, ear.z, 10);
+  out.gain.value = 0.7;
+  drum(at, 0.7, out);
+  for (const [hz, g] of [[73.4, 0.13], [110, 0.08], [146.8, 0.06]] as const) string(at + 0.05, hz, 2.6, g * 1.5, out);
+}
+
+/** The round goes live: one drum and two rising notes. */
+export function roundLive(c: AudioContext) {
+  boot(c);
+  const { out, at } = placed(ear.x, ear.z, 10);
+  out.gain.value = 0.45;
+  drum(at, 0.8, out);
+  string(at + 0.03, 110, 1.6, 0.2, out);
+  string(at + 0.11, 164.8, 1.5, 0.15, out);
+}
+
+/** Menu. */
+export function uiTick(c: AudioContext, press: boolean) {
+  boot(c);
+  click(c.currentTime, press ? 1500 : 2600, press ? 0.12 : 0.035, master);
 }
 
 export function explosion(c: AudioContext, x: number, z: number, big: boolean) {
@@ -289,32 +545,28 @@ export function wireTick(c: AudioContext, x: number, z: number, left: number) {
   if (left <= 10) ping(at, 880, 0.32, 0.24 + 0.02 * (10 - left), out);
 }
 
-/** Wind, or rain, under everything. */
-/** One held note of low brass: three reeds slightly apart, opening as the player leans in. */
-function horn(at: number, dur: number, hz: number, gain: number, open: number, out: AudioNode) {
+/**
+ * A felt hammer on a long string: overtones a little sharp, the high ones gone first,
+ * so it starts with a knock of wood and ends as one soft note.
+ */
+function string(at: number, hz: number, dur: number, gain: number, out: AudioNode) {
   const c = ctx!;
-  const lip = c.createBiquadFilter();
-  lip.type = "lowpass";
-  lip.Q.value = 0.8;
-  lip.frequency.setValueAtTime(hz * 1.2, at);
-  lip.frequency.linearRampToValueAtTime(hz * open, at + Math.min(0.16, dur * 0.4));
-  lip.frequency.exponentialRampToValueAtTime(hz * 1.1, at + dur);
-  const g = c.createGain();
-  g.gain.setValueAtTime(0.0001, at);
-  g.gain.linearRampToValueAtTime(gain, at + 0.07);
-  g.gain.setValueAtTime(gain, at + dur * 0.45);
-  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-  lip.connect(g).connect(out);
-  for (const cents of [-7, 0, 6]) {
+  for (let n = 1; n <= 6; n++) {
+    const f = hz * n * Math.sqrt(1 + 0.0006 * n * n);
+    if (f > 5200) break;
     const o = c.createOscillator();
-    o.type = "sawtooth";
-    o.frequency.setValueAtTime(hz * 0.985, at);
-    o.frequency.linearRampToValueAtTime(hz, at + 0.06);
-    o.detune.value = cents;
-    o.connect(lip);
+    const a = c.createGain();
+    const long = dur / n ** 0.75;
+    o.frequency.value = f;
+    a.gain.setValueAtTime(0.0001, at);
+    a.gain.exponentialRampToValueAtTime(gain / n ** 1.55, at + 0.006);
+    a.gain.exponentialRampToValueAtTime((gain * 0.32) / n ** 1.55, at + long * 0.28);
+    a.gain.exponentialRampToValueAtTime(0.0001, at + long);
+    o.connect(a).connect(out);
     o.start(at);
-    o.stop(at + dur + 0.02);
+    o.stop(at + long + 0.02);
   }
+  burst(at, 0.03, gain * 0.5, "lowpass", 1300, 300, out);
 }
 
 /** A big drum struck once across a field. */
@@ -324,23 +576,26 @@ function drum(at: number, gain: number, out: AudioNode) {
   burst(at, 0.09, gain * 0.35, "lowpass", 900, 160, out);
 }
 
-/** The round is over. Won: two drum strokes and the brass climbs. Lost: one, and it sinks. */
+/**
+ * The round is over. Won: a chord rolled upward and left to ring. Lost: two low notes,
+ * the second a step down. Strings and a soft drum, no brass.
+ */
 export function roundOver(c: AudioContext, win: boolean) {
   boot(c);
   const { out, at } = placed(ear.x, ear.z, 10);
-  out.gain.value = win ? 0.5 : 0.85;
-  drum(at, 0.75, out);
+  out.gain.value = 0.8;
+  thump(at, 0.6, win ? 0.34 : 0.4, 74, 38, out);
   if (win) {
-    horn(at + 0.02, 0.42, 98, 0.11, 5, out);
-    horn(at + 0.02, 0.42, 146.8, 0.09, 5, out);
-    drum(at + 0.36, 0.9, out);
-    for (const [hz, g] of [[98, 0.12], [130.8, 0.1], [196, 0.1], [329.6, 0.055]] as const) horn(at + 0.37, 1.7, hz, g, 6, out);
+    string(at, 73.4, 3.2, 0.2, out);
+    [146.8, 220, 293.7, 329.6, 370, 440].forEach((hz, i) => string(at + 0.03 + i * 0.062, hz, 2.9 - i * 0.16, 0.15 - i * 0.008, out));
+    string(at + 0.5, 587.3, 2.4, 0.1, out);
   } else {
-    for (const [hz, g] of [[110, 0.11], [130.8, 0.09]] as const) horn(at + 0.02, 0.6, hz, g, 3, out);
-    for (const [hz, g] of [[82.4, 0.13], [123.5, 0.08], [98, 0.07]] as const) horn(at + 0.52, 1.7, hz, g, 2.6, out);
+    for (const [hz, g] of [[73.4, 0.24], [146.8, 0.13], [174.6, 0.11]] as const) string(at, hz, 2.2, g, out);
+    for (const [hz, g] of [[58.3, 0.26], [116.5, 0.15], [146.8, 0.1]] as const) string(at + 0.62, hz, 2.9, g, out);
   }
 }
 
+/** Wind, or rain, under everything. */
 export function weatherBed(c: AudioContext, place: Place) {
   boot(c);
   bed?.stop();

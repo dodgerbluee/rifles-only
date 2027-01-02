@@ -1,3 +1,4 @@
+import { CHAIN, chainWord } from "./awareness";
 import type { World } from "./world";
 import { aabbRampY, siteCentroid, siteOutlineEdges, sitePads } from "./world";
 import { actorTag, displayName, formatTime, plantingTeam, podiumSide, podiumWho, waitingForPlayers, type Match, type Team } from "./match";
@@ -186,7 +187,7 @@ function siteName(id: string | null | undefined) {
   return site ? site.name || site.call : "";
 }
 
-export function setRoundResult(msg: string | null, win = false) {
+export function setRoundResult(msg: string | null, win = false, feat = "") {
   if (!msg) {
     roundResult.classList.remove("on");
     return;
@@ -194,7 +195,7 @@ export function setRoundResult(msg: string | null, win = false) {
   const m = lastMatch;
   const planted = /planted/i.test(msg);
   const site = siteName(m?.wire.site);
-  const kick = planted ? (site ? `Planted at ${site}` : "Planted") : `Round ${m?.round ?? ""}`;
+  const kick = planted ? (site ? `Planted at ${site}` : "Planted") : feat || `Round ${m?.round ?? ""}`;
   const head = planted ? "The Wire is live" : /victory/i.test(msg) ? "Round won" : /loss/i.test(msg) ? "Round lost" : wire(msg);
   const sub = planted ? (win ? "Keep them off it" : "Get there and cut it") : wire(m?.endText ?? "");
   const score =
@@ -928,6 +929,21 @@ function killWord(k: KillFeedItem) {
   return "Kill";
 }
 
+/** Told once for each kill of yours the server confirms. */
+let onKill: (k: KillFeedItem, chain: number) => void = () => {};
+export function setKillHandler(fn: typeof onKill) {
+  onKill = fn;
+}
+
+const calloutEl = document.querySelector<HTMLElement>("#callout")!;
+export function setCallout(head: string, sub: string) {
+  calloutEl.innerHTML = `<b>${esc(head)}</b><span>${esc(sub)}</span>`;
+  replay(calloutEl);
+}
+
+let chain = 0;
+let chainAt = -1e9;
+
 function showKill(k: KillFeedItem) {
   const key = feedKey(k);
   if (notedKills.has(key)) return;
@@ -937,9 +953,16 @@ function showKill(k: KillFeedItem) {
   if (round !== roundKillsFor) {
     roundKillsFor = round;
     roundKills = 0;
+    chain = 0;
   }
   roundKills += 1;
-  killNote.innerHTML = `<b>${killWord(k)}</b><span class="${k.victimTeam ?? ""}">${esc(displayName(k.victimName))}</span><i class="tally">${"<u></u>".repeat(Math.min(5, roundKills))}</i>`;
+  const nowS = performance.now() / 1000;
+  chain = nowS - chainAt < CHAIN ? chain + 1 : 1;
+  chainAt = nowS;
+  const foes = lastMatch?.slots.filter((s) => s.team === k.victimTeam).length ?? 0;
+  const word = chainWord(chain, roundKills, foes);
+  killNote.innerHTML = `${word ? `<span class="chain">${word}</span>` : ""}<b>${killWord(k)}</b><span class="${k.victimTeam ?? ""}">${esc(displayName(k.victimName))}</span><i class="tally">${"<u></u>".repeat(Math.min(5, roundKills))}</i>`;
   killNote.classList.toggle("head", !!k.head);
   replay(killNote);
+  onKill(k, chain);
 }

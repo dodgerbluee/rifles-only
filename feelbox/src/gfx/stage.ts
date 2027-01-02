@@ -5,7 +5,8 @@ import { Fx } from "./fx";
 import { moodFor, sunDirection, type Mood } from "./moods";
 import { lens, Pipeline, QUALITY, type Halo, type Quality } from "./pipeline";
 import { makeSky } from "./sky";
-import { bakeSurfaces, surfaceMaterial, world as shared, type Kind } from "./surfaces";
+import { SurfaceMap, solidOf, type Solid } from "../surface";
+import { bakeSurfaces, KINDS, surfaceMaterial, world as shared, type Kind } from "./surfaces";
 import { makeWeather } from "./weather";
 
 export { lens };
@@ -43,6 +44,18 @@ function strikeStage() {
 const struck: THREE.Object3D[] = [];
 export const currentMood = () => mood;
 
+let signs3d: THREE.Sprite[] = [];
+export const siteSigns = () => signs3d;
+
+let surfaces: SurfaceMap | null = null;
+/** What is at this point. `open` says it lies under the sky, where snow settles. */
+export function touch(p: THREE.Vector3, n: THREE.Vector3, open: boolean): Solid {
+  if (open && n.y > 0.7 && mood && mood.snow > 0.3) return "snow";
+  const k = surfaces?.at(p, n);
+  return k ? solidOf(k) : n.y > 0.7 ? solidOf(groundHint.current) : "stone";
+}
+export const isCold = () => !!mood && mood.snow > 0;
+
 /** Dress a freshly built map: surfaces, props, light, sky, weather, reflections. */
 export function stageMap(scene: THREE.Scene, world: World, theme?: string) {
   if (!renderer || !pipe) return;
@@ -63,6 +76,7 @@ export function stageMap(scene: THREE.Scene, world: World, theme?: string) {
     if (o instanceof THREE.Sprite) marks.push(o);
   });
   const keep = new Set(world.sites.map((s) => [...marks].sort((a, b) => Math.hypot(a.position.x - s.x, a.position.z - s.z) - Math.hypot(b.position.x - s.x, b.position.z - s.z))[0]));
+  signs3d = [...keep].filter((o): o is THREE.Sprite => !!o);
   for (const o of marks) {
     o.visible = keep.has(o);
     o.scale.setScalar(o.scale.x * 0.6);
@@ -94,6 +108,13 @@ export function stageMap(scene: THREE.Scene, world: World, theme?: string) {
   const s = signs.mesh();
   if (s) root.add(s);
   (world.root ?? scene).add(root);
+
+  surfaces = new SurfaceMap();
+  for (const mesh of meshes) {
+    const b = mesh.name.slice(6);
+    if (b === "ground") surfaces.add(ground, mesh.geometry);
+    else if ((KINDS as string[]).includes(b) && b !== "leaf") surfaces.add(b as Kind, mesh.geometry);
+  }
 
   bakeShelter(scene, meshes, world);
   shared.uSnow.value = m.snow;

@@ -154,7 +154,7 @@ function sleeve(f: Forge, piping: Forge | null, from: V3, to: V3, r0: number, r1
     const radius = (x: number, y: number, z: number) => {
       const t = y / L;
       const a = Math.atan2(x, z);
-      let r = mix(r0, r1, smoothstep(t, 0, 1)) + 3 * Math.sin(Math.PI * Math.min(1, t * 1.1));
+      let r = mix(r0, r1, smoothstep(t, -0.35, 0.9)) + 3 * Math.sin(Math.PI * Math.min(1, t * 1.1));
       // Broad cloth: rounded swells with pinched valleys, wrapping part way round.
       const amp = 2 + 4 * smoothstep(t, 0.34, 0.95) + 1.6 * Math.exp(-(((t - 0.27) / 0.09) ** 2));
       const wander = Math.sin(y * 0.043 + 1.3 * Math.sin(a * 2 + 0.6)) + 0.6 * Math.sin(y * 0.091 - a * 1.7);
@@ -273,6 +273,19 @@ const CAN: Hand = {
   thumb: [[28, 12, 41], [6, 24, 38], [-16, 26, 31], [-30, 21, 17]],
 };
 
+/** Let go: the fingers thrown open after the grenade. */
+const OPEN: Hand = {
+  wrist: CAN.wrist,
+  back: CAN.back,
+  fingers: [
+    [[36, 20, 15], [36, 30, -18], [30, 36, -42], [22, 37, -60]],
+    [[37.5, 6, 15], [39, 12, -22], [33, 15, -50], [23, 14, -70]],
+    [[36.5, -8, 17], [39, -7, -19], [33, -7, -46], [24, -8, -64]],
+    [[33, -21, 21], [35, -25, -8], [31, -28, -28], [24, -30, -43]],
+  ],
+  thumb: [[28, 12, 41], [12, 30, 36], [-2, 41, 24], [-12, 47, 10]],
+};
+
 /** One glove closed on a full-size rifle, coarse enough for a soldier at three metres. */
 export function soldierHand(f: Forge, side: "left" | "right", cell = 5) {
   glove(f, side === "left" ? SUPPORT : GRIP, cell, false);
@@ -280,8 +293,8 @@ export function soldierHand(f: Forge, side: "left" | "right", cell = 5) {
 /** Glove wrists in the rifle's frame, for posing a soldier's sleeves. */
 export const SOLDIER_WRIST = { left: SUPPORT.wrist, right: GRIP.wrist };
 
-export type HandPose = "grip" | "bolt" | "fist" | "can";
-export const WRIST: Record<HandPose, V3> = { grip: [GRIP.wrist[0], GRIP.wrist[1] - DROP, GRIP.wrist[2]], bolt: BOLT.wrist, fist: FIST.wrist, can: CAN.wrist };
+export type HandPose = "grip" | "bolt" | "fist" | "can" | "open";
+export const WRIST: Record<HandPose, V3> = { grip: [GRIP.wrist[0], GRIP.wrist[1] - DROP, GRIP.wrist[2]], bolt: BOLT.wrist, fist: FIST.wrist, can: CAN.wrist, open: OPEN.wrist };
 
 const bake = (m: THREE.Mesh) => {
   m.castShadow = m.receiveShadow = false;
@@ -296,7 +309,7 @@ export function supportGlove() {
   const y = -DROP;
   f.at([0, y, 0], [0, 0, 0], () => glove(f, SUPPORT));
   const start = add(SUPPORT.wrist, unit(SUPPORT.back), 25);
-  sleeve(f, p, [start[0], start[1] + y, start[2]], [-196, -196 + y, -22], 28, 40);
+  sleeve(f, p, [start[0], start[1] + y, start[2]], [-318, -268 + y, 74], 33, 66);
   const mesh = bake(f.mesh(armMaterial(), "support-arm"));
   mesh.add(bake(p.mesh(trimMaterial(), "support-trim")));
   mesh.visible = false;
@@ -309,7 +322,7 @@ export function gloveGeometry(pose: HandPose) {
   let g = gloves.get(pose);
   if (!g) {
     const f = new Forge();
-    const hand = pose === "grip" ? GRIP : pose === "bolt" ? BOLT : pose === "can" ? CAN : FIST;
+    const hand = pose === "grip" ? GRIP : pose === "bolt" ? BOLT : pose === "can" ? CAN : pose === "open" ? OPEN : FIST;
     f.at([-hand.wrist[0], -hand.wrist[1], -hand.wrist[2]], [0, 0, 0], () => glove(f, hand));
     gloves.set(pose, (g = f.geometry()));
   }
@@ -320,7 +333,7 @@ export function gloveGeometry(pose: HandPose) {
 export function forearmMesh(L: number) {
   const f = new Forge(),
     p = new Forge();
-  sleeve(f, p, [0, L / 2 - 24, 0], [0, -L / 2 - 6, 0], 28, 38);
+  sleeve(f, p, [0, L / 2 - 24, 0], [0, -L / 2 - 14, 0], 33, 60);
   const m = bake(f.mesh(armMaterial(), "forearm"));
   m.add(bake(p.mesh(trimMaterial(), "forearm-trim")));
   return m;
@@ -330,12 +343,12 @@ export function upperArmMesh(L: number) {
   const f = new Forge();
   const rows: THREE.Vector3[][] = [];
   for (let i = 0; i <= 26; i++) {
-    const y = mix(-L / 2 - 20, L / 2 + 22, i / 26);
+    const y = mix(-L / 2 - 30, L / 2 + 34, i / 26);
     rows.push(
       Array.from({ length: 28 }, (_, k) => {
         const a = (Math.PI * 2 * k) / 28;
         const end = Math.min(1, Math.min(i, 26 - i) / 4);
-        const r = (44 + 3 * (Math.abs(Math.sin(y * 0.1 + 1.2 * Math.sin(a))) - 0.5)) * Math.sqrt(1 - (1 - end) ** 2 * 0.96);
+        const r = (64 + 3 * (Math.abs(Math.sin(y * 0.1 + 1.2 * Math.sin(a))) - 0.5)) * Math.sqrt(1 - (1 - end) ** 2 * 0.96);
         return new THREE.Vector3(Math.sin(a) * r, y, Math.cos(a) * r);
       }),
     );
