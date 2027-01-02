@@ -54,6 +54,8 @@ const _e = new THREE.Euler();
 const UP = new THREE.Vector3(0, 1, 0);
 const _rgb = new THREE.Color();
 
+export type Steps = [(v: number) => number, (v: number) => number, (v: number) => number];
+
 type Tint = (p: THREE.Vector3, n: THREE.Vector3) => number;
 
 export class Forge {
@@ -566,33 +568,46 @@ export class Forge {
 
   /**
    * Polygonise a signed distance field (surface nets) for organic shapes:
-   * gloves, sleeves, faces. `paint` picks the finish and shade per vertex.
+   * gloves, sleeves, faces. `paint` picks the finish and shade per vertex. A `cell` given as
+   * three functions sets the spacing along each axis, to spend detail where it shows.
    */
   field(
     dist: (x: number, y: number, z: number) => number,
     lo: V3,
     hi: V3,
-    cell: number,
+    cell: number | Steps,
     paint: (x: number, y: number, z: number, n: THREE.Vector3) => [Finish, number],
   ) {
-    const nx = Math.ceil((hi[0] - lo[0]) / cell) + 1,
-      ny = Math.ceil((hi[1] - lo[1]) / cell) + 1,
-      nz = Math.ceil((hi[2] - lo[2]) / cell) + 1;
+    const [ax, ay, az] = [0, 1, 2].map((i) => {
+      const step = typeof cell === "number" ? () => cell : cell[i]!;
+      const out = [lo[i]!];
+      while (out[out.length - 1]! < hi[i]!) out.push(out[out.length - 1]! + step(out[out.length - 1]!));
+      return out;
+    }) as [number[], number[], number[]];
+    const nx = ax.length,
+      ny = ay.length,
+      nz = az.length;
     const val = new Float32Array(nx * ny * nz);
-    const B = 4,
-      reach = B * cell * 0.5 * 1.7321 * 1.35;
+    const B = 4;
+    const span = (a: number[], i: number) => {
+      const from = a[i]!,
+        to = a[Math.min(a.length - 1, i + B - 1)]!;
+      return [(from + to) / 2, (to - from) / 2] as const;
+    };
     for (let k = 0; k < nz; k += B)
       for (let j = 0; j < ny; j += B)
         for (let i = 0; i < nx; i += B) {
-          const d = dist(lo[0] + (i + 1.5) * cell, lo[1] + (j + 1.5) * cell, lo[2] + (k + 1.5) * cell);
-          const far = Math.abs(d) > reach;
+          const [cx, hx] = span(ax, i),
+            [cy, hy] = span(ay, j),
+            [cz, hz] = span(az, k);
+          const d = dist(cx, cy, cz);
+          const far = Math.abs(d) > Math.sqrt(hx * hx + hy * hy + hz * hz) * 1.7 + 1;
           for (let c = k; c < Math.min(nz, k + B); c++)
             for (let b = j; b < Math.min(ny, j + B); b++)
               for (let a = i; a < Math.min(nx, i + B); a++)
-                val[a + nx * (b + ny * c)] = far ? d : dist(lo[0] + a * cell, lo[1] + b * cell, lo[2] + c * cell);
+                val[a + nx * (b + ny * c)] = far ? d : dist(ax[a]!, ay[b]!, az[c]!);
         }
     const map = new Int32Array(nx * ny * nz).fill(-1);
-    const E = cell * 0.4;
     const n = new THREE.Vector3();
     const corner = [0, 1, nx, nx + 1, nx * ny, nx * ny + 1, nx * ny + nx, nx * ny + nx + 1];
     const edges = [
@@ -621,9 +636,11 @@ export class Forge {
             z += (a >> 2) + ((b >> 2) - (a >> 2)) * t;
             hits++;
           }
-          const px = lo[0] + (i + x / hits) * cell,
-            py = lo[1] + (j + y / hits) * cell,
-            pz = lo[2] + (k + z / hits) * cell;
+          const sx = ax[i + 1]! - ax[i]!;
+          const px = ax[i]! + (x / hits) * sx,
+            py = ay[j]! + (y / hits) * (ay[j + 1]! - ay[j]!),
+            pz = az[k]! + (z / hits) * (az[k + 1]! - az[k]!);
+          const E = Math.min(sx, ay[j + 1]! - ay[j]!, az[k + 1]! - az[k]!) * 0.4;
           n.set(
             dist(px + E, py, pz) - dist(px - E, py, pz),
             dist(px, py + E, pz) - dist(px, py - E, pz),
@@ -736,7 +753,10 @@ export function cone(x: number, y: number, z: number, a: V3, b: V3, ra: number, 
     py = y - a[1],
     pz = z - a[2];
   const t = Math.min(1, Math.max(0, (px * bx + py * by + pz * bz) / (bx * bx + by * by + bz * bz || 1)));
-  return Math.hypot(px - bx * t, py - by * t, pz - bz * t) - (ra + (rb - ra) * t);
+  const qx = px - bx * t,
+    qy = py - by * t,
+    qz = pz - bz * t;
+  return Math.sqrt(qx * qx + qy * qy + qz * qz) - (ra + (rb - ra) * t);
 }
 
 // --- Surface shader -------------------------------------------------------

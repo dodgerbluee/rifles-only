@@ -319,7 +319,7 @@ function makeArm(side: 1 | -1): RightArm {
   const sleeve = upperArmMesh(UPPER * 1000);
   const forearm = forearmMesh(FORE * 1000);
   const hand = new THREE.Group();
-  for (const pose of ["grip", "bolt", "fist", "can"] as const) {
+  for (const pose of ["grip", "bolt", "fist", "can", "open"] as const) {
     const m = new THREE.Mesh(gloveGeometry(pose), armMaterial());
     m.name = pose;
     m.castShadow = m.receiveShadow = false;
@@ -462,24 +462,41 @@ export function applyReloadPose(root: THREE.Group, id: RifleId, k: number) {
   root.rotation.y += hold * 0.12 * m;
 }
 
-/**
- * Overhand toss along -Z. k=0 hold, cocks back, snaps forward.
- * Pass `drop` for a shorter downward flick. Hides the nade near the end.
- */
+/** Overhand throw, as [time, position, rotation] of what is in the hand. Never out of arm's reach. */
+const THROW: [number, [number, number, number], [number, number, number]][] = [
+  [0, [0.155, -0.12, -0.3], [0.1, 0.35, -0.12]],
+  [0.24, [0.27, 0.02, -0.17], [0.85, 0.2, -0.3]],
+  [0.44, [0.17, 0.03, -0.36], [-0.25, 0.1, 0.05]],
+  [0.64, [0.07, -0.16, -0.37], [-1.15, 0.15, 0.35]],
+  [1, [0.03, -0.5, -0.24], [-1.9, 0.3, 0.6]],
+];
+const DROP: typeof THROW = [
+  [0, [0.155, -0.12, -0.3], [0.1, 0.35, -0.12]],
+  [0.4, [0.17, -0.2, -0.34], [-0.35, 0.2, 0]],
+  [1, [0.2, -0.5, -0.24], [-0.9, 0.2, 0.1]],
+];
+
+/** k=0 in the hand, cocks back by the ear, lets go and follows through out of view. `drop` is an underhand flick. */
 export function poseThrow(nade: THREE.Group, k: number, drop = false) {
   const t = Math.min(1, Math.max(0, k));
-  if (drop) {
-    const e = smooth01(t);
-    nade.position.set(0.2 + e * 0.04, -0.2 - e * 0.2, -0.38 - e * 0.16);
-    nade.rotation.set(0.2 + e * 0.85, 0.08, 0.22);
-    nade.visible = t < 0.72;
-    return;
-  }
-  const cock = t < 0.28 ? smooth01(t / 0.28) : 1 - smooth01((t - 0.28) / 0.22);
-  const snap = t < 0.26 ? 0 : smooth01((t - 0.26) / 0.42);
-  nade.position.set(0.2 + snap * 0.02, -0.16 + cock * 0.1 - snap * 0.04, -0.34 + cock * 0.14 - snap * 0.52);
-  nade.rotation.set(0.15 + cock * 0.45 - snap * 1.25, 0.12, 0.28 - snap * 0.45);
-  nade.visible = t < 0.7;
+  const keys = drop ? DROP : THROW;
+  let i = 1;
+  while (i < keys.length - 1 && t > keys[i]![0]) i++;
+  const at = (j: number) => keys[Math.max(0, Math.min(keys.length - 1, j))]!;
+  const [p, a, b, q] = [at(i - 2), at(i - 1), at(i), at(i + 1)];
+  const h = b[0] - a[0];
+  const u = (t - a[0]) / h;
+  // A curve through the keys that keeps its speed, so the arm whips rather than stops and starts.
+  const ease = (g: 1 | 2, c: number) => {
+    const ma = ((b[g][c]! - p[g][c]!) / (b[0] - p[0] || 1)) * h;
+    const mb = ((q[g][c]! - a[g][c]!) / (q[0] - a[0] || 1)) * h;
+    return (2 * u ** 3 - 3 * u * u + 1) * a[g][c]! + (u ** 3 - 2 * u * u + u) * ma + (3 * u * u - 2 * u ** 3) * b[g][c]! + (u ** 3 - u * u) * mb;
+  };
+  nade.position.set(ease(1, 0), ease(1, 1), ease(1, 2));
+  nade.rotation.set(ease(2, 0), ease(2, 1), ease(2, 2));
+  const loose = t > (drop ? 0.38 : 0.46);
+  nade.userData.loose = loose;
+  nade.visible = !loose;
 }
 
 export function poseKnifeRest(knife: THREE.Group) {
@@ -543,7 +560,7 @@ export function knifeWrist(knife: THREE.Group, out = _wrist) {
 
 export function nadeWrist(nade: THREE.Group, out = _wrist) {
   const w = WRIST.can;
-  hold.pose = "can";
+  hold.pose = nade.userData.loose ? "open" : "can";
   cameraTurn(nade, hold.turn);
   return cameraLocal(nade, w[0] * mm, w[1] * mm, w[2] * mm, out);
 }
@@ -559,8 +576,9 @@ function boltFollow(k: number) {
 export function poseArm(arm: RightArm, wrist: THREE.Vector3, roll = 0) {
   const side = (arm.root.userData.armSide as number) || 1;
   _target.copy(wrist);
-  _shoulder.set(0.27 * side, -0.32, 0.17);
-  _pole.set(0.5 * side, -0.6, 0.02);
+  // Out past the edge of the view and behind it, elbow wide: the arm comes in from the side.
+  _shoulder.set(0.36 * side, -0.35, 0.15);
+  _pole.set(0.72 * side, -0.52, 0.06);
   const lenA = UPPER;
   const lenB = FORE;
   _dir.subVectors(_target, _shoulder);

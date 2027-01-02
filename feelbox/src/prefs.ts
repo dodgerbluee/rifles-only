@@ -17,6 +17,14 @@ export type Prefs = {
   playerKey: string;
   sens: number;
   volume: number;
+  /** Vertical field of view from the hip, degrees. */
+  fov: number;
+  /** Mouse scale down the sights, on top of each rifle's own. */
+  aimSens: number;
+  /** How much the rifle and the view move with you, 0..1. */
+  motion: number;
+  /** Names and sites drawn over the world. */
+  markers: boolean;
   team?: "ember" | "stone";
   skin: "rifle" | "field" | "unit" | "frame";
   look: Appearance;
@@ -30,6 +38,11 @@ export type Prefs = {
   crosshairs: Crosshair[];
 };
 
+/** The system asks for less movement. */
+function calm() {
+  return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 const factoryBank = parseCrosshairBank(FACTORY_CROSSHAIRS, 0);
 
 const firstKit: Appearance = { ...DEFAULT_LOOK, hat: "helmet", hair: "buzz", shirt: "henley", beard: "stubble" };
@@ -39,6 +52,10 @@ const defaults: Prefs = {
   playerKey: "",
   sens: 1,
   volume: 0.7,
+  fov: 90,
+  aimSens: 1,
+  motion: calm() ? 0.25 : 1,
+  markers: true,
   skin: "rifle",
   look: { ...firstKit },
   lookId: packLook(firstKit),
@@ -69,7 +86,11 @@ function load(): Prefs {
       name: typeof p.name === "string" && p.name.trim() && !/^you$/i.test(p.name.trim()) ? p.name.trim().slice(0, 18) : "",
       playerKey: typeof p.playerKey === "string" && KEY_RE.test(p.playerKey) ? p.playerKey : "",
       sens: clamp(Number(p.sens) || 1, 0.15, 4),
-      volume: clamp(Number(p.volume) ?? 0.7, 0, 1),
+      volume: clamp(finite(p.volume, 0.7), 0, 1),
+      fov: clamp(finite(p.fov, 90), 65, 100),
+      aimSens: clamp(finite(p.aimSens, 1), 0.3, 2),
+      motion: clamp(finite(p.motion, defaults.motion), 0, 1),
+      markers: p.markers !== false,
       team: p.team === "stone" || p.team === "ember" ? p.team : undefined,
       look,
       lookId: lookId || packLook(look),
@@ -102,6 +123,11 @@ export function savePrefs() {
   if (prefs.playerKey && !KEY_RE.test(prefs.playerKey)) prefs.playerKey = "";
   localStorage.setItem(KEY, JSON.stringify({ ...prefs, figureVersion: FIGURE_VERSION }));
   for (const fn of saveHooks) fn();
+}
+
+/** `Number(undefined)` is NaN, which would silence and then crash the audio graph. */
+function finite(v: unknown, fallback: number) {
+  return typeof v === "number" && Number.isFinite(v) ? v : fallback;
 }
 
 function clamp(n: number, a: number, b: number) {

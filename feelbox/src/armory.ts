@@ -9,7 +9,10 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { makeBomb } from "./bomb";
+import { forgeMaterial } from "./forge";
 import { supportGlove } from "./hands";
+import { sculptHead } from "./pawns/rifleman/head";
+import { PALETTES } from "./pawns/rifleman/palette";
 import { makeKnifeVariant, KNIFE_KINDS } from "./knife-variants";
 import { packLook, resolveLook, applyLookChoice, DEFAULT_LOOK, LOOK_SLOTS } from "./look";
 import { animatePawn, buildPawn, holdAim, kickPawn, poseStance, stepWalk, type Stance } from "./pawn";
@@ -18,6 +21,8 @@ import {
   RIFLES,
   applyReloadPose,
   knifeWrist,
+  nadeWrist,
+  poseThrow,
   makeKar98,
   makeKar98Scoped,
   makeMosin,
@@ -50,7 +55,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(90, innerWidth / innerHeight, 0.05, 200);
 camera.rotation.order = "YXZ";
 scene.add(camera);
-const studio = view === "close" || view === "bomb" || view === "knives";
+const studio = view === "heads" || view === "close" || view === "bomb" || view === "knives";
 scene.environment = studioEnvironment(renderer, studio ? "studio" : "dusk");
 scene.environmentIntensity = num("env", studio ? 1 : 0.85);
 
@@ -117,6 +122,10 @@ if (view === "hip" || view === "ads") {
   const knife = knifeIdx >= 0 ? makeKnifeVariant(knifeIdx) : null;
   if (knife) camera.add(knife);
   const ads = view === "ads";
+  const can = new THREE.Group();
+  can.add(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.12, 20), new THREE.MeshStandardMaterial({ color: 0x4c5a40, roughness: 0.6 })));
+  can.visible = false;
+  camera.add(can);
   const pose = (bolt: number, reload: number, slash: number) => {
     camera.fov = ads ? RIFLES[gun].adsFov : 90;
     camera.updateProjectionMatrix();
@@ -129,11 +138,18 @@ if (view === "hip" || view === "ads") {
     poseAmmo(r, reload > 0 ? 0 : 5, 5, reload);
     r.flash.visible = q.get("flash") === "1";
     r.flash.userData.freeze = true;
-    support.visible = !knife;
-    r.root.visible = !knife;
+    const toss = q.has("throw");
+    support.visible = !knife && !toss;
+    r.root.visible = !knife && !toss;
     arm.root.visible = true;
     camera.updateMatrixWorld(true);
-    if (knife) {
+    if (toss) {
+      // &throw=0..1 : a stand-in can, for the hand.
+      can.visible = true;
+      poseThrow(can, num("throw", 0));
+      can.updateMatrixWorld(true);
+      poseArm(arm, nadeWrist(can));
+    } else if (knife) {
       if (slash > 0) poseKnifeSlash(knife, slash);
       else poseKnifeRest(knife);
       knife.updateMatrixWorld(true);
@@ -165,6 +181,30 @@ if (view === "hip" || view === "ads") {
   camera.updateProjectionMatrix();
   camera.position.set(at.x + d * Math.sin(yaw) * Math.cos(pitch), at.y + d * Math.sin(pitch), at.z + d * Math.cos(yaw) * Math.cos(pitch));
   camera.lookAt(at);
+} else if (view === "heads") {
+  // &slot=hair&cell=2&yaw=0.5 : every option of one slot, heads only.
+  const slot = (q.get("slot") ?? "face") as "face";
+  const opts = LOOK_SLOTS.find((s) => s.key === slot)!.options;
+  const cols = num("cols", Math.ceil(opts.length / 2));
+  const mat = forgeMaterial({ glow: 7 });
+  let ms = 0;
+  opts.forEach((o, i) => {
+    const look = applyLookChoice(resolveLook(q.get("base") ?? DEFAULT_LOOK), slot, o.id);
+    const t = performance.now();
+    const m = sculptHead(look, PALETTES.ember, num("cell", 2)).mesh(mat);
+    ms += performance.now() - t;
+    m.position.set(((i % cols) - (cols - 1) / 2) * 0.3, -Math.floor(i / cols) * 0.36, 0);
+    m.rotation.y = Math.PI + num("yaw", 0.45);
+    scene.add(m);
+    if (!i) info.push(count(m));
+  });
+  info.push(`${Math.round(ms / opts.length)} ms each`);
+  const front = new THREE.DirectionalLight(0xfff0e0, 2);
+  front.position.set(1.5, 1.6, 4);
+  scene.add(front);
+  camera.fov = 22;
+  camera.position.set(0, -0.18 - (Math.ceil(opts.length / cols) - 2) * 0.18, num("zoom", 2.4));
+  camera.updateProjectionMatrix();
 } else if (view === "bomb") {
   const b = makeBomb();
   b.pulse(num("t", 0.1), (q.get("mode") ?? "planted") as "planted");

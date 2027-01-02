@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { Solid } from "../surface";
 
 /**
  * Pooled combat effects. Nothing here allocates a light or material mid-match,
@@ -13,6 +14,18 @@ type Style = "smoke" | "spark" | "fire" | "chunk" | "blood" | "snow" | "ring";
 const STYLE: Record<Style, number> = { smoke: 0, spark: 1, fire: 2, chunk: 3, blood: 4, snow: 5, ring: 6 };
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+
+/** Dust colour against plain grey, and how much of what flies off. */
+const DEBRIS: Record<Solid, { dust: [number, number, number]; puffs: number; chips: number; sparks: number; mark: number }> = {
+  stone: { dust: [1, 0.97, 0.9], puffs: 14, chips: 11, sparks: 6, mark: 1 },
+  brick: { dust: [1.35, 0.68, 0.48], puffs: 15, chips: 13, sparks: 4, mark: 1.1 },
+  wood: { dust: [1.15, 0.84, 0.55], puffs: 7, chips: 22, sparks: 0, mark: 0.72 },
+  metal: { dust: [0.7, 0.72, 0.78], puffs: 4, chips: 2, sparks: 26, mark: 0.6 },
+  snow: { dust: [1.5, 1.55, 1.65], puffs: 16, chips: 12, sparks: 0, mark: 0.8 },
+  sand: { dust: [1.5, 1.2, 0.82], puffs: 18, chips: 10, sparks: 0, mark: 0.7 },
+  dirt: { dust: [0.72, 0.56, 0.42], puffs: 13, chips: 16, sparks: 0, mark: 0.7 },
+  grass: { dust: [0.58, 0.56, 0.38], puffs: 9, chips: 16, sparks: 0, mark: 0.6 },
+};
 
 export class Fx {
   readonly root = new THREE.Group();
@@ -217,7 +230,36 @@ export class Fx {
     c.m.visible = true;
   }
 
-  impact(p: THREE.Vector3, n: THREE.Vector3, flesh: boolean, head = false) {
+  /** Light from the sky, falling on something of this colour. */
+  private tint(c: readonly [number, number, number], k = 1): [number, number, number] {
+    return [this.ambient.r * c[0] * k, this.ambient.g * c[1] * k, this.ambient.b * c[2] * k];
+  }
+
+  /** What a boot throws up. */
+  scuff(p: THREE.Vector3, what: Solid, k: number) {
+    if (what !== "snow" && what !== "sand" && what !== "dirt") return;
+    const d = DEBRIS[what];
+    const v = new THREE.Vector3();
+    const at = p.clone().setY(p.y + 0.03);
+    for (let i = 0; i < 4 * k; i++) this.emit("smoke", at, v.set(rnd(-0.5, 0.5), rnd(0.15, 0.55), rnd(-0.5, 0.5)).multiplyScalar(k), { size: 0.03, life: rnd(0.35, 0.8), color: this.tint(d.dust), alpha: 0.24, grow: rnd(0.15, 0.32), drag: 3.4, gravity: 0.3 });
+    for (let i = 0; i < 5 * k; i++) this.emit("chunk", at, v.set(rnd(-0.9, 0.9), rnd(0.5, 1.5), rnd(-0.9, 0.9)).multiplyScalar(k), { size: rnd(0.004, 0.011), life: rnd(0.25, 0.5), color: this.tint(d.dust, 1.1), gravity: 9 });
+  }
+
+  /** Breath on cold air. */
+  breath(p: THREE.Vector3, dir: THREE.Vector3, k = 1) {
+    const v = new THREE.Vector3();
+    for (let i = 0; i < 5; i++) {
+      v.copy(dir).multiplyScalar(rnd(0.3, 0.75)).add(new THREE.Vector3(rnd(-0.05, 0.05), rnd(0.02, 0.12), rnd(-0.05, 0.05)));
+      this.emit("smoke", p, v, { size: 0.02, life: rnd(0.7, 1.4), color: this.lit(1.7), alpha: 0.13 * k, grow: rnd(0.11, 0.2), drag: 2.2, gravity: -0.1 });
+    }
+  }
+
+  /** A hot barrel, trailing. */
+  wisp(p: THREE.Vector3, k: number) {
+    this.emit("smoke", p, new THREE.Vector3(rnd(-0.05, 0.05), rnd(0.25, 0.45), rnd(-0.05, 0.05)), { size: 0.007, life: rnd(0.5, 0.95), color: this.lit(1.35), alpha: 0.17 * k, grow: rnd(0.03, 0.07), drag: 0.9, gravity: -0.25 });
+  }
+
+  impact(p: THREE.Vector3, n: THREE.Vector3, flesh: boolean, head = false, what: Solid = "stone") {
     const m = new THREE.Matrix4().lookAt(n, new THREE.Vector3(), Math.abs(n.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0));
     const at = p.clone().addScaledVector(n, 0.004);
     const v = new THREE.Vector3();
@@ -230,7 +272,8 @@ export class Fx {
       }
       return;
     }
-    const s = rnd(0.1, 0.15);
+    const stuff = DEBRIS[what];
+    const s = rnd(0.1, 0.15) * stuff.mark;
     m.scale(new THREE.Vector3(s, s, s)).setPosition(at);
     this.decals.setMatrixAt(this.decalAt, m);
     this.decals.setColorAt(this.decalAt, new THREE.Color(Math.random() * 0.5, 0, 0));
@@ -238,12 +281,14 @@ export class Fx {
     this.decals.instanceColor!.needsUpdate = true;
     this.decalAt = (this.decalAt + 1) % DECALS;
     const ground = n.y > 0.7;
-    const white = this.snowy && ground;
-    for (let i = 0; i < 12; i++) {
-      this.emit("smoke", at, spray(ground ? 2.6 : 1.9, 0.6), { size: 0.03, life: rnd(0.5, 1.4), color: this.lit(white ? 2.1 : 0.95), alpha: white ? 0.62 : 0.42, grow: rnd(0.25, 0.6), drag: 3.6, gravity: white ? 1 : 0.15 });
+    for (let i = 0; i < stuff.puffs; i++) {
+      this.emit("smoke", at, spray(ground ? 2.6 : 1.9, 0.6), { size: 0.03, life: rnd(0.5, 1.5), color: this.tint(stuff.dust, rnd(0.8, 1.1)), alpha: what === "snow" ? 0.6 : 0.46, grow: rnd(0.25, 0.62), drag: 3.6, gravity: what === "snow" ? 1 : 0.15 });
     }
-    for (let i = 0; i < 9; i++) this.emit("chunk", at, spray(4.4, 1.8), { size: rnd(0.004, 0.013), life: rnd(0.4, 0.9), color: white ? this.lit(2.2) : this.lit(0.5), gravity: 10 });
-    if (!white) for (let i = 0; i < 8; i++) this.emit("spark", at, spray(8, 3.4), { size: 0.0026, life: rnd(0.08, 0.32), color: [8, 3.6, 0.9], gravity: 9, drag: 1.5 });
+    // Splinters are longer than grit, and stay bright where they broke.
+    const chip = what === "wood" ? 1.25 : 0.62;
+    for (let i = 0; i < stuff.chips; i++) this.emit("chunk", at, spray(4.6, 2), { size: rnd(0.004, 0.014), life: rnd(0.4, 1), color: this.tint(stuff.dust, chip), gravity: 10 });
+    for (let i = 0; i < stuff.sparks; i++) this.emit("spark", at, spray(9, 4), { size: 0.0028, life: rnd(0.08, 0.42), color: [8, 3.6, 0.9], gravity: 9, drag: 1.5 });
+    if (what === "metal") this.flash(at.clone().addScaledVector(n, 0.15), 0xffb060, 9, 0.07, 5);
   }
 
   blast(p: THREE.Vector3, big: boolean, dist: number) {

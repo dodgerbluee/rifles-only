@@ -5,14 +5,14 @@ import "./style.css";
 import { createAimLock } from "./aim-lock";
 import { supportGlove } from "./rifleModel";
 import * as THREE from "three";
-import { drawStage, frontSlice, fx, initStage, lens, setPlumes, setQuality, tickStage, currentMood } from "./gfx/stage";
+import { drawStage, frontSlice, fx, initStage, lens, setPlumes, setQuality, tickStage, currentMood, isCold, siteSigns, touch } from "./gfx/stage";
 import { finishMap } from "./maps/finish";
 import { Showreel } from "./showreel";
 import "./reel.css";
-import { chuteOpen, crateOpen, pickUp, plateHit, plateIn, setAloft, stopBed, boltWork, explosion, farShot, ownShot, roundOver, setListener, setMix, snapPast, strike, weatherBed, wireArmed, wireDead, wireOpen, wireSetDown, wireSnip, wireTick, wireWind } from "./sound";
+import { deafen, drawUp, dryFire, farStep, heartbeat, hitTick, killThud, land, lastUp, ownStep, reloadWork, roundLive, takeHit, uiTick, chuteOpen, crateOpen, pickUp, plateHit, plateIn, setAloft, stopBed, boltWork, explosion, farShot, ownShot, roundOver, setListener, setMix, snapPast, strike, weatherBed, wireArmed, wireDead, wireOpen, wireSetDown, wireSnip, wireTick, wireWind } from "./sound";
 import { tintArms } from "./hands";
 import { nadeGeometry, nadeMesh } from "./nades";
-import { collideXZ, groundHeight, inSite, rayShot, rayWorld, spawnYaw, walkMove } from "./world";
+import { collideXZ, groundHeight, hasLos, inSite, siteCentroid, sitePads, rayShot, rayWorld, spawnYaw, walkMove } from "./world";
 import { createRoyaleView } from "./royaleView";
 import { lootNote, paintKit, placeText, royaleClock, royaleTag, stormLine } from "./royaleHud";
 import { ACT_SECS, airStep, canHeal, canPlate, dropKit, gunSlot, inReach, isGun, ITEM_NAME, OPEN_REACH, outside, overIsland, PLANE_Y, TAKE_REACH, type Air, type ItemKind, type Kit, type RoyaleSnap } from "./royale";
@@ -39,6 +39,8 @@ import {
   updateHud,
   updateMatchHud,
   type StormMap,
+  setCallout,
+  setKillHandler,
 } from "./hud";
 import {
   activeClouds,
@@ -282,9 +284,13 @@ import {
 } from "./peers";
 import { prefs, savePrefs } from "./prefs";
 import { bindCrosshairSettings } from "./crosshair";
-import { LOOK_GROUPS, LOOK_SLOTS, applyLookChoice, lookBodyCam, lookDetailCam, lookView, type LookSlot } from "./look";
+import { LOOK_GROUPS, LOOK_SLOTS, applyLookChoice, lookBodyCam, lookDetailCam, lookView, randomLook, type LookSlot } from "./look";
+import { studioEnvironment } from "./studioLight";
 import { clearLookThumbs, lookOptionThumb } from "./look-thumbs";
-import { setStepVolume, tickSteps } from "./steps";
+import { createPawnSteps, stepGain, tickSteps } from "./steps";
+import { createViewMotion } from "./viewmotion";
+import { createHurtDir, createMarks, whoHit, type Mark, type SeenShot } from "./awareness";
+import { shovePawn } from "./pawns/rifleman/motion";
 import { createHoldSound, isActivelyCutting, tickHoldSound } from "./holdSound";
 import { applyLine, noteHit, noteKill, line, resetStats, swapLines } from "./stats";
 import { jumpSpeed, meleeReach, tuning } from "./tuning";
@@ -397,21 +403,24 @@ const studio = {
   lastCell: "",
 };
 const lockerPawn = new THREE.Group();
-lockerPawn.visible = false;
-scene.add(lockerPawn);
+/** The editor has a room of its own, so opening it never touches the map you are playing on. */
+const lockerRoom = new THREE.Scene();
+lockerRoom.add(lockerPawn);
 const locker = {
   on: false,
   onboarding: false,
   dragging: false,
   team: (prefs.team ?? "ember") as "ember" | "stone",
   zoom: 1,
-  dist: 1.62,
+  dist: 0,
   theta: 1.47,
   phi: Math.PI,
-  aimY: 1.52,
-  fov: 34,
+  aimY: 1.585,
+  fov: 28,
+  group: 0,
   slot: "face" as LookSlot,
 };
+const lockerCam = new THREE.PerspectiveCamera(28, 1, 0.12, 80);
 const lockerBodyCam = new THREE.PerspectiveCamera(42, 1, 0.12, 80);
 const match = createMatch();
 {
@@ -954,7 +963,6 @@ function leaveToLobby() {
     document.body.classList.remove("studio", "studio-nav", "studio-walk", "studio-hand", "studio-grab", "locker", "locker-drag", "onboarding");
     locker.on = false;
     locker.onboarding = false;
-    lockerPawn.visible = false;
   }
   net.destroy();
   net = idleNet();
@@ -1518,7 +1526,6 @@ function wipeMapMeshes() {
     studioGhost,
     studioSel,
     studioPeg,
-    lockerPawn,
     ...[...remotes.values()].map((r) => r.root),
     ...clientPawns.values(),
   ]);
@@ -1532,8 +1539,6 @@ function afterMapLoad() {
   if (!studioGhost.parent) scene.add(studioGhost);
   if (!studioSel.parent) scene.add(studioSel);
   if (!studioPeg.parent) scene.add(studioPeg);
-  if (!lockerPawn.parent) scene.add(lockerPawn);
-  lockerPawn.visible = locker.on;
   for (const r of remotes.values()) {
     if (!r.root.parent) scene.add(r.root);
     r.root.visible = true;
@@ -1906,7 +1911,7 @@ function refreshStudioGizmos(grid = false) {
 }
 
 function enterStudio() {
-  if (locker.on) leaveLocker(false);
+  if (locker.on) leaveLocker();
   stopReel();
   document.body.classList.remove("bestplay", "studio-play");
   studio.playing = false;
@@ -2004,44 +2009,24 @@ function paintLocker() {
   if (nameEl && nameEl !== document.activeElement) nameEl.value = prefs.name;
   const secs = document.querySelector("#locker-secs");
   if (secs && !secs.childElementCount) {
-    // One continuous list with light category labels — not three chunky sections.
-    for (const group of LOOK_GROUPS) {
-      const div = document.createElement("p");
-      div.className = "locker-secs-div";
-      div.textContent = group.title;
-      secs.append(div);
-      for (const key of group.keys) {
-        const slot = LOOK_SLOTS.find((s) => s.key === key);
-        if (!slot) continue;
-        const b = document.createElement("button");
-        b.type = "button";
-        b.dataset.slot = slot.key;
-        b.textContent = slot.label;
-        b.addEventListener("click", (e) => {
-          e.stopPropagation();
-          locker.slot = slot.key;
-          paintLocker();
-        });
-        secs.append(b);
-      }
-    }
+    LOOK_GROUPS.forEach((group, i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = group.title;
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        locker.group = i;
+        locker.slot = group.keys[0]!;
+        locker.zoom = 1;
+        paintLocker();
+      });
+      secs.append(b);
+    });
   }
-  secs?.querySelectorAll<HTMLButtonElement>("button").forEach((b) => {
-    b.classList.toggle("on", b.dataset.slot === locker.slot);
+  secs?.querySelectorAll<HTMLButtonElement>("button").forEach((b, i) => {
+    b.classList.toggle("on", i === locker.group);
+    b.setAttribute("aria-pressed", String(i === locker.group));
   });
-  const slot = LOOK_SLOTS.find((s) => s.key === locker.slot) ?? LOOK_SLOTS[0]!;
-  const hint = document.querySelector("#locker-slot-hint");
-  if (hint) {
-    const cam =
-      slot.view === "melee" ? "Detail · held melee" : slot.view === "body" ? "Detail · kit part" : "Detail · head";
-    const rule =
-      slot.key === "hair" || slot.key === "hat"
-        ? " · Only buzz fits under a hat"
-        : slot.key === "melee"
-          ? " · Same hit range on every option"
-          : "";
-    hint.textContent = `${slot.label} · ${cam}${rule}`;
-  }
   const meshSel = document.querySelector<HTMLSelectElement>("#locker-mesh");
   if (meshSel) {
     if (!meshSel.childElementCount) fillMeshSelect(meshSel);
@@ -2052,36 +2037,8 @@ function paintLocker() {
     const row = MESH_STYLES.find((s) => s.id === meshStyle.current);
     meshBlurb.textContent = row?.blurb ?? "";
   }
-  const opts = document.querySelector("#locker-opts");
-  if (opts) {
-    opts.replaceChildren();
-    for (const opt of slot.options) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "locker-opt-tile";
-      b.dataset.slot = slot.key;
-      b.dataset.id = opt.id;
-      b.title = opt.blurb;
-      b.setAttribute("aria-label", opt.label);
-      const img = document.createElement("img");
-      img.alt = "";
-      img.draggable = false;
-      img.src = lookOptionThumb(locker.team, prefs.look, slot.key, opt.id);
-      const label = document.createElement("span");
-      label.textContent = opt.label;
-      b.append(img, label);
-      b.classList.toggle("on", opt.id === prefs.look[slot.key]);
-      b.addEventListener("click", (e) => {
-        e.stopPropagation();
-        locker.slot = slot.key;
-        prefs.look = applyLookChoice(prefs.look, slot.key, opt.id);
-        commitLook();
-        dressLockerPawn();
-        paintLocker();
-      });
-      opts.append(b);
-    }
-  }
+  const opts = document.querySelector<HTMLElement>("#locker-opts");
+  if (opts && locker.on) paintLockerOptions(opts);
   document.querySelectorAll<HTMLButtonElement>("#locker-sides button").forEach((b) => {
     b.classList.toggle("on", b.dataset.side === locker.team);
   });
@@ -2098,43 +2055,92 @@ function paintLocker() {
   }
 }
 
+/** Every choice on the open page: pictures for shapes, swatches for colours. */
+function paintLockerOptions(opts: HTMLElement) {
+  const at = opts.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset : null;
+  const focus = at ? [at.slot, at.id] : null;
+  opts.replaceChildren();
+  for (const key of LOOK_GROUPS[locker.group]!.keys) {
+    const slot = LOOK_SLOTS.find((s) => s.key === key)!;
+    const now = slot.options.find((o) => o.id === prefs.look[key]);
+    const head = document.createElement("h3");
+    head.className = "locker-slot";
+    head.append(slot.label, Object.assign(document.createElement("span"), { textContent: now?.label ?? "" }));
+    const list = document.createElement("div");
+    const chips = slot.options[0]!.chip !== undefined;
+    list.className = chips ? "locker-chips" : "locker-tiles";
+    for (const opt of slot.options) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset.slot = key;
+      b.dataset.id = opt.id;
+      b.title = opt.blurb;
+      b.setAttribute("aria-label", `${slot.label}: ${opt.label}`);
+      const on = opt.id === prefs.look[key];
+      b.setAttribute("aria-pressed", String(on));
+      b.classList.toggle("on", on);
+      if (chips) b.style.setProperty("--chip", `#${opt.chip!.toString(16).padStart(6, "0")}`);
+      else {
+        b.className = on ? "locker-opt-tile on" : "locker-opt-tile";
+        const img = document.createElement("img");
+        img.alt = "";
+        img.draggable = false;
+        lookOptionThumb(locker.team, prefs.look, key, opt.id, (url) => (img.src = url));
+        b.append(img, Object.assign(document.createElement("span"), { textContent: opt.label }));
+      }
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        locker.slot = key;
+        prefs.look = applyLookChoice(prefs.look, key, opt.id);
+        commitLook();
+        dressLockerPawn();
+        paintLocker();
+      });
+      list.append(b);
+      if (focus && focus[0] === key && focus[1] === opt.id) queueMicrotask(() => b.focus());
+    }
+    opts.append(head, list);
+  }
+}
+
 function dressLockerPawn() {
   pawnStyle.current = "limbs";
   meshStyle.current = prefs.meshStyle;
+  lockerPawn.userData.fine = true;
   buildPawn(lockerPawn, locker.team, 0, prefs.look);
-  const held = makeMelee(prefs.look.melee);
-  held.scale.setScalar(4.2);
-  held.position.set(0.4, 1.02, 0.1);
-  held.rotation.set(0.2, 0.35, -0.2);
+  lockerRoom.getObjectByName("locker-melee")?.removeFromParent();
+  // On its own stand, sized to fill the view.
+  const held = new THREE.Group();
   held.name = "locker-melee";
-  lockerPawn.add(held);
+  const item = makeMelee(prefs.look.melee);
+  const box = new THREE.Box3().setFromObject(item);
+  item.position.sub(box.getCenter(new THREE.Vector3()));
+  held.add(item);
+  held.scale.setScalar(0.85 / box.getSize(new THREE.Vector3()).length());
+  held.position.set(0, 1.08, 0);
+  held.rotation.set(-0.9, -0.5, 0.7);
+  held.visible = false;
+  lockerRoom.add(held);
   lockerPawn.visible = true;
 }
 
-function lockerCamTarget() {
-  const base = lookDetailCam(locker.slot);
-  if (meshStyle.current === "rifleman" && lookView(locker.slot) === "portrait") {
-    return { dist: .92 * locker.zoom, aimY: 1.565, fov: 34 };
-  }
-  return {
-    dist: base.dist * locker.zoom,
-    aimY: base.aimY,
-    fov: base.fov,
-  };
-}
-
+let lastDt = 1 / 60;
 function applyLockerCam() {
+  const want = lookDetailCam(locker.slot);
+  // Glide between parts rather than cut.
+  const k = locker.dist ? 1 - Math.exp(-lastDt * 9) : 1;
+  locker.dist += (want.dist * locker.zoom - locker.dist) * k;
+  locker.aimY += (want.aimY - locker.aimY) * k;
+  locker.fov += (want.fov - locker.fov) * k;
   const { dist, theta, phi, aimY, fov } = locker;
-  camera.position.set(
+  lockerCam.position.set(
     dist * Math.sin(phi) * Math.sin(theta),
     aimY + dist * Math.cos(theta),
     dist * Math.cos(phi) * Math.sin(theta),
   );
-  camera.lookAt(0, aimY, 0);
-  camera.fov = fov;
-  camera.near = 0.12;
-  camera.far = 80;
-  camera.updateProjectionMatrix();
+  lockerCam.lookAt(0, aimY, 0);
+  lockerCam.fov = fov;
+  lockerCam.updateProjectionMatrix();
 }
 
 function applyLockerBodyCam() {
@@ -2177,7 +2183,7 @@ function renderLockerStage(
   renderer.setScissorTest(true);
   renderer.setScissor(stage.x, stage.y, stage.w, stage.h);
   renderer.setViewport(stage.x, stage.y, stage.w, stage.h);
-  renderer.render(scene, cam);
+  renderer.render(lockerRoom, cam);
   renderer.setScissorTest(false);
   renderer.setViewport(0, 0, full.x, full.y);
   cam.aspect = priorAspect;
@@ -2185,7 +2191,11 @@ function renderLockerStage(
 }
 
 function renderLockerDetail() {
-  renderLockerStage(document.querySelector("#locker-detail-stage"), camera, applyLockerCam);
+  const held = lockerRoom.getObjectByName("locker-melee");
+  const melee = !!held && locker.slot === "melee";
+  if (melee) (held.visible = true), (lockerPawn.visible = false);
+  renderLockerStage(document.querySelector("#locker-detail-stage"), lockerCam, applyLockerCam);
+  if (melee) (held.visible = false), (lockerPawn.visible = true);
 }
 
 function renderLockerPip() {
@@ -2193,36 +2203,24 @@ function renderLockerPip() {
 }
 
 function rebuildLocker() {
-  wipeMapMeshes();
-  scene.background = new THREE.Color(0x536c96);
-  scene.fog = null;
-  scene.add(new THREE.HemisphereLight(0xfff1e6, 0x97b4eb, 1.8));
-  const sun = new THREE.DirectionalLight(0xffe3c7, 1.7);
-  sun.position.set(3.4, 9, -5);
-  sun.castShadow = true;
-  scene.add(sun);
-  const fill = new THREE.DirectionalLight(0xb0c0d4, 0.55);
-  fill.position.set(-4, 3.4, -2.5);
-  scene.add(fill);
-  const rim = new THREE.DirectionalLight(0xd8c8a8, 0.35);
-  rim.position.set(0.5, 2.2, -5);
-  scene.add(rim);
-  const floor = new THREE.Mesh(
-    new THREE.CircleGeometry(7, 40),
-    new THREE.MeshStandardMaterial({ color: 0x394b70, roughness: 0.92, metalness: 0.04 }),
-  );
-  floor.rotation.x = -Math.PI / 2;
-  floor.receiveShadow = true;
-  scene.add(floor);
-  if (!lockerPawn.parent) scene.add(lockerPawn);
+  if (!lockerRoom.environment) {
+    lockerRoom.background = new THREE.Color(0x1b2330);
+    lockerRoom.environment = studioEnvironment(renderer, "studio");
+    lockerRoom.environmentIntensity = 0.9;
+    lockerRoom.add(new THREE.HemisphereLight(0xdfe8f5, 0x4a4038, 0.9));
+    // A portrait set: warm key high on one side, a broad cool fill, and a rim from behind.
+    for (const [color, power, x, y, z] of [[0xfff0e0, 2.5, 2.2, 3, -3.4], [0xa9c4e6, 0.9, -3.4, 1.8, -2.6], [0xcfe0ff, 2.2, -1.6, 3.2, 3.2]] as const) {
+      const l = new THREE.DirectionalLight(color, power);
+      l.position.set(x, y, z);
+      l.target.position.set(0, 1.2, 0);
+      lockerRoom.add(l, l.target);
+    }
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(7, 48), new THREE.MeshStandardMaterial({ color: 0x2b3546, roughness: 0.95 }));
+    floor.rotation.x = -Math.PI / 2;
+    lockerRoom.add(floor);
+  }
   dressLockerPawn();
-  const want = lockerCamTarget();
-  locker.dist = want.dist;
-  locker.aimY = want.aimY;
-  locker.fov = want.fov;
-  applyLockerCam();
 }
-
 
 let settingsSection: "player" | "model" | "crosshair" | "controls" = "player";
 
@@ -2253,17 +2251,11 @@ function showSettingsSection(section: typeof settingsSection) {
     paintLocker();
   } else if (locker.on) {
     locker.dragging = false;
-    lockerPawn.visible = false;
     document.body.classList.remove("locker-drag", "locker");
     const pip = document.querySelector<HTMLElement>("#locker-pip");
     if (pip) pip.hidden = true;
     // Keep settings open; drop the character stage until Model is selected again.
     locker.on = false;
-    camera.near = 0.05;
-    camera.far = 420;
-    camera.fov = 90;
-    camera.updateProjectionMatrix();
-    if (!studio.on && !inServerSession()) loadMap(mapId, true);
   }
 }
 
@@ -2286,23 +2278,17 @@ function enterLocker(_opts?: { onboarding?: boolean }) {
   enterSettings();
 }
 
-function leaveLocker(reload = true) {
+function leaveLocker() {
   closeStatsPage();
   locker.on = false;
   locker.onboarding = false;
   locker.dragging = false;
-  lockerPawn.visible = false;
   document.body.classList.remove("locker", "locker-drag", "onboarding", "settings", "settings-model");
   const settings = document.querySelector<HTMLElement>("#settings");
   if (settings) settings.hidden = true;
   const pip = document.querySelector<HTMLElement>("#locker-pip");
   if (pip) pip.hidden = true;
   paintLocker();
-  camera.near = 0.05;
-  camera.far = 420;
-  camera.fov = 90;
-  camera.updateProjectionMatrix();
-  if (reload && !studio.on && !inServerSession()) loadMap(mapId, true);
 }
 
 function walkSpawn() {
@@ -2804,7 +2790,7 @@ paintStatsChrome();
     }
     closeLogin();
     closeRegister();
-    if (document.body.classList.contains("settings")) leaveLocker(false);
+    if (document.body.classList.contains("settings")) leaveLocker();
     openStatsPage();
   });
   document.querySelector("#stats-back")?.addEventListener("click", (e) => {
@@ -2827,6 +2813,13 @@ paintStatsChrome();
   });
   document.querySelector("#locker-save-look")?.addEventListener("click", (e) => {
     e.stopPropagation();
+  });
+  document.querySelector("#locker-random")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    prefs.look = randomLook(prefs.look.melee);
+    commitLook();
+    dressLockerPawn();
+    paintLocker();
   });
   document.querySelector("#locker-name")?.addEventListener("input", (e) => {
     const el = e.currentTarget as HTMLInputElement;
@@ -3030,13 +3023,18 @@ function lightViewmodels() {
 
 lightViewmodels();
 
+/** Everything in your hands hangs from this, so it can sway as one. */
+const holdRig = new THREE.Group();
+camera.add(holdRig);
+const motion = createViewMotion();
+
 const rifles = {
   kar: makeKar98(),
   karscope: makeKar98Scoped(),
   mosin: makeMosin(),
 } as const;
 for (const id of PRIMARY_IDS) {
-  camera.add(rifles[id].root);
+  holdRig.add(rifles[id].root);
   rifles[id].root.visible = false;
   markViewmodel(rifles[id].root);
 }
@@ -3054,7 +3052,7 @@ const karGlassEl = document.querySelector<HTMLElement>("#kar-glass");
 
 function adsZoomK(kind: RifleId, currentFov: number) {
   const z = RIFLES[kind].adsFov;
-  return THREE.MathUtils.clamp((90 - currentFov) / Math.max(1, 90 - z), 0, 1);
+  return THREE.MathUtils.clamp((prefs.fov - currentFov) / Math.max(1, prefs.fov - z), 0, 1);
 }
 
 function setKarGlass(kind: RifleId, aiming: boolean, zoom: number) {
@@ -3099,7 +3097,7 @@ function hideRifleFlash() {
 let knife = makeMelee(prefs.look.melee);
 knife.visible = false;
 poseKnifeRest(knife);
-camera.add(knife);
+holdRig.add(knife);
 markViewmodel(knife);
 
 function refreshMeleeView() {
@@ -3114,7 +3112,7 @@ function refreshMeleeView() {
   });
   knife = makeMelee(prefs.look.melee);
   knife.visible = on;
-  (parent ?? camera).add(knife);
+  (parent ?? holdRig).add(knife);
   markViewmodel(knife);
   if (knife.visible) poseKnifeRest(knife);
 }
@@ -3125,7 +3123,7 @@ const nadeBody = nadeMesh("smoke");
 nadeView.add(nadeBody);
 nadeView.position.copy(NADE_REST);
 nadeView.visible = false;
-camera.add(nadeView);
+holdRig.add(nadeView);
 markViewmodel(nadeView);
 
 const arm = makeRightArm();
@@ -3467,6 +3465,26 @@ document.querySelector("#open-settings")!.addEventListener("click", (e) => {
     volEl.value = String(prefs.volume);
     volV.textContent = `${Math.round(prefs.volume * 100)}%`;
   };
+  const slide = (id: string, key: "aimSens" | "fov" | "motion", show: (n: number) => string) => {
+    const el = document.querySelector<HTMLInputElement>(`#${id}`)!;
+    const out = document.querySelector(`#${id}-v`)!;
+    el.value = String(prefs[key]);
+    out.textContent = show(prefs[key]);
+    el.addEventListener("input", () => {
+      prefs[key] = Number(el.value);
+      out.textContent = show(prefs[key]);
+      savePrefs();
+    });
+  };
+  slide("set-aim", "aimSens", (n) => n.toFixed(2));
+  slide("set-fov", "fov", (n) => String(n));
+  slide("set-motion", "motion", (n) => `${Math.round(n * 100)}%`);
+  const marksEl = document.querySelector<HTMLInputElement>("#set-markers")!;
+  marksEl.checked = prefs.markers;
+  marksEl.addEventListener("change", () => {
+    prefs.markers = marksEl.checked;
+    savePrefs();
+  });
   paint();
   sensEl.addEventListener("input", () => {
     prefs.sens = Number(sensEl.value);
@@ -3475,12 +3493,10 @@ document.querySelector("#open-settings")!.addEventListener("click", (e) => {
   });
   volEl.addEventListener("input", () => {
     prefs.volume = Number(volEl.value);
-    setStepVolume(prefs.volume);
   setMix(prefs.volume);
     savePrefs();
     paint();
   });
-  setStepVolume(prefs.volume);
   setMix(prefs.volume);
   bindCrosshairSettings(prefs, savePrefs);
   panel.addEventListener("mousedown", (e) => e.stopPropagation());
@@ -3656,7 +3672,7 @@ addEventListener("keydown", (e) => {
       return;
     }
     if (document.body.classList.contains("settings")) {
-      leaveLocker(!inServerSession());
+      leaveLocker();
       return;
     }
     if (document.body.classList.contains("paused")) {
@@ -3917,7 +3933,7 @@ addEventListener("mousemove", (e) => {
   if (!alive) {
     return;
   }
-  const adsScale = ads ? RIFLES[rifleKind].adsSens : 1;
+  const adsScale = ads ? RIFLES[rifleKind].adsSens * prefs.aimSens : 1;
   const scale = adsScale * MOUSE * prefs.sens * (stunT > 0 ? 0.28 : 1);
   yaw -= e.movementX * scale;
   pitch -= e.movementY * scale;
@@ -3964,7 +3980,10 @@ function startReload() {
     net.sendEvent({ kind: "reload" });
   }
   reloading = RELOAD;
+  hushReload();
+  if (inMatch()) hushReload = reloadWork(sound(), RELOAD, magCap() - mag);
 }
+let hushReload = () => {};
 
 function magCap() {
   return RIFLES[rifleKind].mag;
@@ -4002,6 +4021,8 @@ function finishThrow() {
   const kind = throwHeld;
   throwHeld = null;
   if (!kind || !isNade(weapon) || nadeKind !== kind) return;
+  // The empty hand went down out of sight; whatever is next comes up from there.
+  motion.raise();
   const next = nextHeldNade(nadeBag, kind);
   if (next === "rifle") {
     weapon = "rifle";
@@ -4692,7 +4713,7 @@ function tryFire() {
   if (!roundCombatOpen(match.phase)) return;
   if (time - lastFire < RIFLES[rifleKind].cycle) return;
   if (mag <= 0) {
-    bang(160, 0.05, 0.03);
+    if (inMatch()) dryFire(sound());
     startReload();
     return;
   }
@@ -4722,6 +4743,7 @@ function tryFire() {
     gunKickZ = 0.08 * rec;
     fov += ads ? 1.2 : 2.4;
   }
+  motion.kick(rec * (RIFLES[rifleKind].glass ? 0.8 : 1), Math.random() - 0.35);
   boltDur = RIFLES[rifleKind].cycle;
   boltT = boltDur;
   const flash = liveRifle().flash;
@@ -4759,17 +4781,23 @@ function tryFire() {
       dy: dir.y,
       dz: dir.z,
     });
-    for (const g of clientPawns.values()) g.updateMatrixWorld(true);
+    // The server lets rounds through your own side and through the dead, so neither may mark as a hit.
+    const mySide = slotById(match, actorId())?.team;
+    const foes = (lastSnap?.pawns ?? [])
+      .filter((p) => p.alive && !p.absent && (rules.friendlyFire || p.team !== mySide))
+      .flatMap((p) => clientPawns.get(p.id) ?? []);
+    for (const g of foes) g.updateMatrixWorld(true);
     raycaster.set(origin, dir);
     const meshHit = raycaster.intersectObjects(
-      [...clientPawns.values()].flatMap((g) => pawnHitMeshes(g)),
+      foes.flatMap((g) => pawnHitMeshes(g)),
       false,
     )[0];
     if (meshHit && (!worldHit || meshHit.distance < worldHit.dist - 0.02)) {
       const head = meshHit.object.userData.part === "head";
       lastHit = head ? "HEADSHOT" : "hit";
-      flashHit(!!head);
-      bang(head ? 520 : 280, 0.06, 0.05);
+      flashHit(false);
+      if (inMatch()) hitTick(sound(), head);
+      impact(meshHit.point, dir.clone().negate(), true, head);
       tracer(muzzle, meshHit.point);
     } else if (worldHit) {
       lastHit = "world";
@@ -4808,6 +4836,9 @@ function tryFire() {
 function flashHit(kill: boolean) {
   hitmark.classList.toggle("kill", kill);
   hitmark.style.opacity = "1";
+  hitmark.classList.remove("hit");
+  void hitmark.offsetWidth;
+  hitmark.classList.add("hit");
 }
 
 function pawnPoseWeapon(w: string): Pose["weapon"] {
@@ -5323,9 +5354,16 @@ function tracer(from: THREE.Vector3, to: THREE.Vector3) {
   fx.tracer(from, to);
 }
 
+/** Nothing overhead, so weather lands here. */
+function openSky(x: number, y: number, z: number) {
+  return !rayShot(new THREE.Vector3(x, y + 0.2, z), UP, 40, world.colliders);
+}
+const UP = new THREE.Vector3(0, 1, 0);
+
 function impact(point: THREE.Vector3, normal: THREE.Vector3, flesh: boolean, head: boolean) {
-  fx.impact(point, normal, flesh, head);
-  if (audio && hearing() && !flesh) strike(audio, point.x, point.z);
+  const what = flesh ? "stone" : touch(point, normal, normal.y > 0.7 && openSky(point.x, point.y, point.z));
+  fx.impact(point, normal, flesh, head, what);
+  if (audio && hearing() && !flesh) strike(audio, point.x, point.z, what);
 }
 
 function sound() {
@@ -5347,7 +5385,7 @@ function seeShot(from: THREE.Vector3, to: THREE.Vector3, flesh: boolean, hush = 
   if (!flesh) {
     const hit = rayShot(from, dir, len + 0.5, world.colliders);
     if (hit) impact(hit.point, hit.normal, false, false);
-  }
+  } else fx.impact(to, dir.clone().negate(), true);
   if (hush || !hearing()) return;
   const ctx = sound();
   farShot(ctx, from.x, from.z);
@@ -5395,6 +5433,206 @@ function hurtPlayer(amount: number, source: string, killerId?: number, force = f
     }
     startKillCam(victim);
   }
+}
+
+/* ---------- Feel: what you carry, what you hear, what you are told ---------- */
+
+const hurtDir = createHurtDir(document.querySelector<HTMLElement>("#hurt-dir")!);
+const marks = createMarks(document.querySelector<HTMLElement>("#marks")!);
+const pawnSteps = createPawnSteps();
+const seenShots: SeenShot[] = [];
+let lastBlast = { x: 0, y: 0, z: 0, at: -10 };
+/** How many you faced when you became the last one up. 0 while you have company. */
+let clutch = 0;
+let carried = "";
+let moved = { x: 0, z: 0 };
+let wasGrounded = true;
+let fellAt = 0;
+let nextBeat = 0;
+let nextWisp = 0;
+const breaths = new Map<number, number>();
+const clearTo = new Map<number, { at: number; ok: boolean }>();
+
+/** Sway, bob, landings and the draw. Returns where the eyes are. */
+function moveRig(dt: number) {
+  const held = weapon === "rifle" ? rifleKind : weapon;
+  if (held !== carried) {
+    if (carried) {
+      motion.raise();
+      if (inMatch()) drawUp(sound(), weapon === "rifle" ? "rifle" : weapon === "knife" ? "knife" : "nade");
+    }
+    carried = held;
+  }
+  const dx = px - moved.x;
+  const dz = pz - moved.z;
+  moved = { x: px, z: pz };
+  const jump = Math.hypot(dx, dz) > 1.2;
+  const m = motion.tick(dt, {
+    yaw,
+    pitch,
+    right: jump ? 0 : dx * Math.cos(yaw) - dz * Math.sin(yaw),
+    ahead: jump ? 0 : -dx * Math.sin(yaw) - dz * Math.cos(yaw),
+    grounded: grounded || air !== "",
+    vy,
+    ads,
+    eye: eyeOff(),
+    feet: py,
+    amount: prefs.motion,
+  });
+  holdRig.position.set(m.x, m.y, m.z);
+  holdRig.rotation.set(m.pitch, m.yaw, m.roll);
+  return m;
+}
+
+/** Keep the last few shots, and push whoever they went into before anyone is posed. */
+function noteShots(snap: Snapshot) {
+  for (const s of snap.shots ?? []) {
+    seenShots.push({ ...s, at: time });
+    if (!s.flesh) continue;
+    for (const g of clientPawns.values()) {
+      if (Math.hypot(g.position.x - s.tx, g.position.z - s.tz) < 0.9 && Math.abs(g.position.y + 1 - s.ty) < 1.3) shovePawn(g, s.tx - s.x, s.tz - s.z);
+    }
+  }
+  while (seenShots.length > 32) seenShots.shift();
+}
+
+/** You lost health. Say so, and point at whoever did it. */
+function struck(amount: number) {
+  if (inMatch()) takeHit(sound(), Math.min(1, 0.45 + amount / 110));
+  const shot = whoHit(seenShots, { x: px, y: py, z: pz }, time, playerId);
+  if (shot) return hurtDir.hit(shot, amount);
+  if (time - lastBlast.at < 0.4 && Math.hypot(lastBlast.x - px, lastBlast.z - pz) < FRAG_R) return hurtDir.hit(lastBlast, amount);
+  const side = slotById(match, actorId())?.team;
+  const knifer = lastSnap?.pawns.find((p) => p.alive && p.team !== side && p.weapon === "knife" && Math.hypot(p.x - px, p.z - pz) < 3);
+  if (knifer) hurtDir.hit(knifer, amount);
+}
+
+setKillHandler((k, chain) => {
+  if (!inMatch()) return;
+  flashHit(true);
+  killThud(sound(), !!k.head, chain);
+});
+
+/** Once a frame, when the camera is settled. */
+function senses(dt: number) {
+  const live = inMatch() && !viewingTape() && !studio.on && !locker.on && showreel.mode === "off";
+  hurtDir.tick(dt, { x: px, z: pz }, yaw, live && alive);
+  const eye = camera.position;
+  if (!live || !lastSnap) {
+    marks.tick(camera, [], false);
+    pawnSteps.clear();
+    showSiteSigns(true);
+    return;
+  }
+  const side = slotById(match, actorId())?.team;
+  const cold = isCold();
+
+  // A fall is only a landing if it lasted.
+  if (!grounded) fellAt ||= time;
+  else {
+    if (!wasGrounded && alive && air === "" && time - fellAt > 0.28) {
+      const feet = new THREE.Vector3(px, py, pz);
+      const what = touch(feet, UP, openSky(px, py, pz));
+      land(sound(), what, Math.min(1, 0.5 + (time - fellAt) * 0.5));
+      fx.scuff(feet, what, 2);
+    }
+    fellAt = 0;
+  }
+  wasGrounded = grounded;
+
+  for (const p of lastSnap.pawns) {
+    const g = clientPawns.get(p.id);
+    if (!g || !p.alive || p.absent || (p.netId ?? 0) === net.peerId || !g.visible) continue;
+    const at = g.position;
+    const d = Math.hypot(at.x - eye.x, at.y - eye.y, at.z - eye.z);
+    const stride = pawnSteps.tick(p.id, Number(g.userData.gait) || 0);
+    if (stride && d < 30 && !p.prone && !lastSnap.royale?.kits[p.id]?.air) {
+      const what = touch(at, UP, openSky(at.x, at.y, at.z));
+      const wall = !hasLos(eye.x, eye.y, eye.z, at.x, at.y + 1.3, at.z, world.colliders);
+      farStep(sound(), at.x, at.z, what, stepGain(p) * (p.team === side ? 0.45 : 1), wall);
+      fx.scuff(at, what, 1);
+    }
+    if (cold && d < 26) {
+      const n = Math.floor((time + p.id * 1.37) / 2.9);
+      if (breaths.get(p.id) !== n) {
+        breaths.set(p.id, n);
+        const ahead = new THREE.Vector3(-Math.sin(g.rotation.y), 0, -Math.cos(g.rotation.y));
+        fx.breath(new THREE.Vector3(at.x, at.y + (p.prone ? 0.35 : p.crouch ? 1.12 : 1.6), at.z).addScaledVector(ahead, 0.2), ahead);
+      }
+    }
+  }
+
+  if (alive && weapon === "rifle" && time - lastFire < 1.5 && time > nextWisp && liveRifle().root.visible) {
+    nextWisp = time + 0.045;
+    fx.wisp(liveRifle().flash.getWorldPosition(new THREE.Vector3()), (1 - (time - lastFire) / 1.5) * (ads ? 0.45 : 1));
+  }
+
+  if (alive && hp <= 34 && time > nextBeat) {
+    nextBeat = time + 0.72 + (hp / 34) * 0.4;
+    heartbeat(sound(), 1 - hp / 60);
+  }
+  if (!alive) hushReload();
+
+  const fighting = match.phase === "live" || match.phase === "planted";
+  const br = !!lastSnap.royale;
+  if (fighting && alive && !br && !clutch) {
+    const mine = match.slots.filter((s) => s.team === side);
+    const foes = match.slots.filter((s) => s.team !== side && s.alive).length;
+    if (mine.length > 1 && foes > 0 && mine.filter((s) => s.alive).length === 1) {
+      clutch = foes;
+      setCallout("Last one standing", foes === 1 ? "One of them left" : `${foes} of them left`);
+      lastUp(sound());
+    }
+  }
+
+  const list: Mark[] = [];
+  const away = (q: { x: number; z: number }) => `${Math.round(Math.hypot(q.x - px, q.z - pz))} m`;
+  if (alive) {
+    for (const n of lastSnap.nades ?? []) {
+      if (n.kind !== "frag" || time - lastThrow < 0.8) continue;
+      const d = Math.hypot(n.x - px, n.y - py, n.z - pz);
+      if (d < FRAG_R + 1.5) list.push({ key: `f${list.length}`, kind: "frag", at: { x: n.x, y: n.y + 0.3, z: n.z }, label: "Grenade", pin: true });
+    }
+  }
+  const mark = alive && prefs.markers && !br && (fighting || match.phase === "freeze");
+  if (mark) {
+    for (const p of lastSnap.pawns) {
+      const g = clientPawns.get(p.id);
+      if (!g || !p.alive || p.absent || p.team !== side || (p.netId ?? 0) === net.peerId) continue;
+      const at = { x: g.position.x, y: g.position.y + (p.prone ? 0.8 : p.crouch ? 1.55 : 2.02), z: g.position.z };
+      let look = clearTo.get(p.id);
+      if (!look || time - look.at > 0.25) clearTo.set(p.id, (look = { at: time, ok: hasLos(eye.x, eye.y, eye.z, at.x, at.y, at.z, world.colliders) }));
+      const near = Math.hypot(at.x - px, at.z - pz) < 24;
+      list.push({ key: `m${p.id}`, kind: "mate", at, label: near ? displayName(p.name) : "", dim: !look.ok, team: p.team });
+    }
+    const wire = match.wire;
+    if (wire.mode !== "carried") {
+      list.push({ key: "wire", kind: "wire", at: { x: wire.x, y: wire.y + 0.7, z: wire.z }, label: wire.mode === "planted" ? "The Wire" : "Wire dropped", sub: away(wire), pin: true });
+    }
+    if (wire.mode !== "planted") {
+      for (const s of world.sites) {
+        const c = siteCentroid(sitePads(s));
+        list.push({ key: `s${s.id}`, kind: "site", at: { x: c.x, y: s.y + 2.3, z: c.z }, label: s.call, sub: away(c) });
+      }
+    }
+  }
+  showSiteSigns(!mark);
+  marks.tick(camera, list, ads);
+}
+
+/** The signs hanging in the world would double up with the ones on screen. */
+function showSiteSigns(on: boolean) {
+  for (const o of siteSigns()) o.visible = on;
+}
+
+// A menu that answers. Silent until the page has made a sound of its own.
+for (const [type, press] of [["click", true], ["pointerover", false]] as const) {
+  addEventListener(type, (e) => {
+    const b = (e.target as HTMLElement | null)?.closest?.("button, select, [role=button]");
+    if (!b || locked || (b as HTMLButtonElement).disabled) return;
+    if (press) uiTick(sound(), true);
+    else if (audio && !b.contains((e as PointerEvent).relatedTarget as Node | null)) uiTick(audio, false);
+  }, true);
 }
 
 function roundSpawn() {
@@ -5501,6 +5739,7 @@ function botShoot(from: THREE.Vector3, dir: THREE.Vector3, target: { id: number;
 function playBlast(x: number, y: number, z: number, big = false) {
   const d = Math.hypot(x - camera.position.x, y - camera.position.y, z - camera.position.z);
   if (hearing()) explosion(sound(), x, z, big);
+  if (alive && inMatch()) deafen(sound(), Math.max(0, 1 - d / (big ? 30 : 11)));
   blastFlash = Math.max(blastFlash, (big ? 1 : 0.55) * Math.max(0, 1 - d / (big ? 40 : 14)));
   lens.kick = Math.max(lens.kick, big ? 1.6 : Math.max(0, 1 - d / 20));
   fx.blast(new THREE.Vector3(x, y, z), big, d);
@@ -5551,7 +5790,10 @@ function applyNadePop(pop: NadePop, fxOnly = false) {
     to.normalize();
     const facing = Math.max(0, look.dot(to));
     const power = (1 - dist / 28) * (0.35 + 0.65 * facing);
-    if (power > 0.12) flashT = Math.max(flashT, 0.6 + power * 2.4);
+    if (power > 0.12) {
+      flashT = Math.max(flashT, 0.6 + power * 2.4);
+      if (inMatch()) deafen(sound(), power * 0.85);
+    }
     return;
   }
   if (pop.kind === "stun") {
@@ -5701,6 +5943,8 @@ const showreel = new Showreel({
 
 let last = performance.now();
 function frame(now: number) {
+  // Booked first: one bad frame must not stop the game for good.
+  requestAnimationFrame(frame);
   if (serverGone(
     (document.body.classList.contains("started") ||
       document.body.classList.contains("joined") ||
@@ -5916,7 +6160,8 @@ function frame(now: number) {
     crouch,
     ads,
     prone,
-    ctx: audio,
+  }, (side, gain) => {
+    if (inMatch()) ownStep(sound(), touch(new THREE.Vector3(px, py, pz), UP, openSky(px, py, pz)), gain, side === "left" ? -1 : 1);
   });
 
   if (roundCombatOpen(match.phase) && !viewingTape() && time - lastRecord >= 1 / 20) {
@@ -6033,12 +6278,13 @@ function frame(now: number) {
   });
   }
 
+  if (inMatch() && match.phase === "live" && seenPhase === "freeze" && !lastSnap?.royale) roundLive(sound());
   if (inMatch() && match.phase === "settle" && seenPhase !== "settle") {
     if (isClient && match.endText === "The Bomb ran out") playBlast(match.wire.x, match.wire.y, match.wire.z, true);
     if (match.endText === "The Bomb was cut") wireDead(sound(), match.wire.x, match.wire.z);
     const you = slotById(match, playerId);
     const win = !!you && match.lastWinner === you.team;
-    setRoundResult(win ? "Round Victory!" : "Round Loss!", win);
+    setRoundResult(win ? "Round Victory!" : "Round Loss!", win, win && alive && clutch > 0 ? `Clutch, 1 against ${clutch}` : "");
     roundOver(sound(), win);
   }
   if (inMatch() && match.phase === "bestplay" && seenPhase !== "bestplay") {
@@ -6116,6 +6362,8 @@ function frame(now: number) {
     plantBannerUntil = 0;
   }
   if (match.phase === "freeze" && seenPhase !== "freeze") {
+    clutch = 0;
+    motion.reset();
     setRoundResult(null);
     plantBroke = false;
     if (isClient) {
@@ -6185,6 +6433,7 @@ function frame(now: number) {
     if (!studio.on && !locker.on && snapMap && snapMap !== mapId && !lastSnap.mapCustom && ALL_MAPS.some((m) => m.id === snapMap)) {
       loadMap(snapMap);
     }
+    if (snapSeq !== appliedSeq) noteShots(lastSnap);
     if (!viewingTape() && !studio.on && !locker.on) {
       syncClientPawns(scene, lastSnap.pawns, net.peerId, clientPawns, dt, {
         forceSnap: lastSnap.round !== seenRound,
@@ -6221,6 +6470,7 @@ function frame(now: number) {
           bang(140, 0.06, 0.1);
         }
       }
+      for (const pop of lastSnap.pops ?? []) if (pop.kind === "frag") lastBlast = { x: pop.x, y: pop.y, z: pop.z, at: time };
       if (roundCombatOpen(match.phase)) recordSnap();
       if (me && lastSnap.royale) readKit(lastSnap.royale, me);
       if (me) {
@@ -6238,7 +6488,7 @@ function frame(now: number) {
         if (me.hp < hp) {
           lastDamage = `−${Math.round(hp - me.hp)}`;
           hurtEl.style.opacity = "0.55";
-          bang(70, 0.08, 0.05);
+          struck(hp - me.hp);
         }
         if (!alive && me.alive && match.round === seenRound && !lastSnap.royale) {
           // Someone else's rifle: full, and pointing where they were looking.
@@ -6361,6 +6611,8 @@ function frame(now: number) {
   hipSpread = hipCone();
   blastFlash += (0 - blastFlash) * Math.min(1, dt * 1.7);
   blastEl.style.opacity = String(blastFlash);
+  holdRig.position.set(0, 0, 0);
+  holdRig.rotation.set(0, 0, 0);
 
   if (!atHome()) showreel.stop();
   else if (showreel.mode === "off") showreel.title();
@@ -6470,11 +6722,12 @@ function frame(now: number) {
         );
       } else {
         setSpec(alive ? (possessId != null ? `On ${slotById(match, possessId)?.name ?? "bot"} · their score` : null) : "No one to spectate · RMB free look");
-        camera.position.set(px + rightX * leanM, eyeY, pz + rightZ * leanM);
+        const carry = alive ? moveRig(dt) : null;
+        camera.position.set(px + rightX * leanM, carry ? py + carry.eye : eyeY, pz + rightZ * leanM);
         camera.rotation.y = yaw;
         camera.rotation.x = (alive ? pitch : Math.min(pitch + 0.35, 0.6)) - punchP * 0.018;
-        camera.rotation.z = -lean * THREE.MathUtils.degToRad(8) - punchR * 0.02;
-        const fovTarget = ads ? RIFLES[rifleKind].adsFov : 90;
+        camera.rotation.z = -lean * THREE.MathUtils.degToRad(8) - punchR * 0.02 + (carry?.tilt ?? 0);
+        const fovTarget = ads ? RIFLES[rifleKind].adsFov : prefs.fov;
         const zoomRate = RIFLES[rifleKind].glass ? 6.5 : 10;
         fov += (fovTarget - fov) * Math.min(1, dt * zoomRate);
         camera.fov = fov;
@@ -6498,6 +6751,7 @@ function frame(now: number) {
           poseThrow(nadeView, throwK, throwDrop);
         }
         else if (isNade(weapon)) {
+          nadeView.userData.loose = false;
           nadeView.rotation.set(0.1 + Math.sin(time * 1.7) * 0.03 + smokeCharge * 0.3, 0.35, -0.12);
           nadeView.position.copy(NADE_REST);
           nadeView.position.y += Math.sin(time * 2.1) * 0.003 + smokeCharge * 0.07;
@@ -6823,13 +7077,7 @@ function frame(now: number) {
     hideArms();
     studioGhost.visible = false;
     lockerPawn.visible = true;
-    const held = lockerPawn.getObjectByName("locker-melee");
-    if (held) held.visible = locker.slot === "melee";
-    const want = lockerCamTarget();
-    const ease = 1 - Math.exp(-dt * 8);
-    locker.dist += (want.dist - locker.dist) * ease;
-    locker.aimY += (want.aimY - locker.aimY) * ease;
-    locker.fov += (want.fov - locker.fov) * ease;
+    lastDt = dt;
     // Stable detail view — only turn when the player drags.
     applyLockerCam();
   } else if (studio.on) {
@@ -7106,7 +7354,6 @@ function frame(now: number) {
   } else {
     studioGhost.visible = false;
     studioSel.visible = false;
-    lockerPawn.visible = false;
   }
 
   renderer.autoClear = true;
@@ -7139,6 +7386,7 @@ function frame(now: number) {
       hideArms();
     }
     camera.updateMatrixWorld();
+    senses(dt);
     setListener({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw });
     tickStage(dt, camera);
     const tucked = clearLens();
@@ -7166,7 +7414,6 @@ function frame(now: number) {
       renderGunPreview();
     }
   }
-  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
@@ -7187,6 +7434,10 @@ if (qualityPick) {
 // Dev console and screenshot hook. Stripped from production builds.
 export const devCam: { on: boolean; at: [number, number, number]; look: [number, number, number]; fov: number } = { on: false, at: [0, 2, 0], look: [0, 2, 1], fov: 70 };
 if (import.meta.env.DEV) {
-  Object.assign(window, { __rifles: { scene, camera, renderer, devCam, fx, lens, loadMap, showreel, startReel: openShowreel, setQuality, THREE, get world() { return world; } } });
+  Object.assign(window, { __rifles: { scene, camera, renderer, devCam, fx, lens, loadMap, showreel, startReel: openShowreel, setQuality, THREE, get world() { return world; },
+    /** Read the player, and turn them, from a test. */
+    get me() { return { x: px, y: py, z: pz, yaw, pitch, hp, alive, mag, ads, weapon, rifleKind, reloading, locked, phase: match.phase, team: slotById(match, actorId())?.team, time }; },
+    get snap() { return lastSnap; },
+    face(y: number, p: number) { yaw = y; pitch = p; } } });
 }
 

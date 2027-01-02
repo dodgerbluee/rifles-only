@@ -6,9 +6,9 @@ import {
   ACCESSORIES,
   BEARDS,
   DEFAULT_LOOK,
-  HAIR_UNDER_HAT,
   LOOK_GROUPS,
   LOOK_SLOTS,
+  randomLook,
   MELEES,
   applyLookChoice,
   isPackedLook,
@@ -30,12 +30,12 @@ function check(name: string, ok: boolean, extra = "") {
   console.log(`${ok ? "ok" : "FAIL"}  ${name}${extra ? `  ${extra}` : ""}`);
 }
 
-check("nine locker slots", LOOK_SLOTS.length === 9);
+check("thirteen locker slots", LOOK_SLOTS.length === 13);
 check("accessory slot exists", LOOK_SLOTS.some((s) => s.key === "accessory"));
 check("melee slot exists", LOOK_SLOTS.some((s) => s.key === "melee"));
-check("three preference groups", LOOK_GROUPS.length === 3 && LOOK_GROUPS.every((g) => g.keys.length > 0));
-check("groups cover every slot", LOOK_GROUPS.flatMap((g) => g.keys).sort().join() === LOOK_SLOTS.map((s) => s.key).sort().join());
-check("groups stay Head Kit Melee labels", LOOK_GROUPS.map((g) => g.title).join("/") === "Head/Kit/Melee");
+check("no empty pages", LOOK_GROUPS.every((g) => g.keys.length > 0));
+check("groups cover every slot", [...new Set(LOOK_GROUPS.flatMap((g) => g.keys))].sort().join() === LOOK_SLOTS.map((s) => s.key).sort().join());
+check("one camera to a page", LOOK_GROUPS.every((g) => new Set(g.keys.map(lookView)).size === 1));
 check("detail cam zooms shirt above feet", lookDetailCam("shirt").aimY > lookDetailCam("shoes").aimY);
 check("body cam is a full figure", lookBodyCam().dist > lookDetailCam("face").dist);
 check("ten beards including none", BEARDS.length === 10 && BEARDS[0]!.id === "none");
@@ -62,7 +62,7 @@ for (const k of SKINS) {
   const root = new THREE.Group();
   const parts = buildPawn(root, "ember", 0, k.id);
   check(`${k.id} has a body`, !!parts.body);
-  check(`${k.id} stamps a v3 look`, typeof root.userData.lookId === "string" && root.userData.lookId.length === 9);
+  check(`${k.id} stamps a v4 look`, typeof root.userData.lookId === "string" && root.userData.lookId.length === 13);
 }
 
 const unit = new THREE.Group();
@@ -70,25 +70,28 @@ buildPawn(unit, "stone", 99, "unit");
 check("legacy unit kit still dresses", !!unit.userData.look);
 
 const packed = packLook(DEFAULT_LOOK);
-check("default packs to 9 chars", /^[0-4][0-9][0-4]{5}[0-9][0-9aA]$/.test(packed) && packed.length === 9);
-check("default pack is 101000000", packed === "101000000");
+check("default packs to 13 chars", packed === "0010000003020", packed);
 check("unpack round-trips default", packLook(unpackLook(packed)!) === packed);
 check("parseLook reads packed ids", packLook(parseLook(packed)!) === packed);
-check("v1 seven-digit still unpacks", unpackLook("1010000")?.accessory === "none" && unpackLook("1010000")?.face === "tan" && unpackLook("1010000")?.melee === "clip");
-check("v1 pack upgrades to v3", packLook(unpackLook("1010000")!) === "101000000");
-check("v2 eight-digit still unpacks", unpackLook("10100000")?.accessory === "none" && unpackLook("10100000")?.melee === "clip");
-check("v2 pack upgrades to v3", packLook(unpackLook("10100000")!) === "101000000");
-check("isPackedLook accepts v1 v2 v3", isPackedLook("1010000") && isPackedLook("10100000") && isPackedLook("101000000"));
-check("isPackedLook accepts bat pack", isPackedLook("10100000a"));
-check("isPackedLook drops junk", !isPackedLook("look") && !isPackedLook("9999999"));
-check("parseLook reads objects", parseLook({ face: "umber", hat: "ushanka" })?.face === "umber");
-check("object look defaults accessory", parseLook({ face: "umber" })?.accessory === "none");
-check("object look defaults melee", parseLook({ face: "umber" })?.melee === "clip");
+// Characters saved before colours were separate keep the face they had.
+for (const old of ["1010000", "10100000", "101000000"]) {
+  const l = unpackLook(old)!;
+  check(`v${old.length - 6} pack still opens`, isPackedLook(old) && l.skin === "tan" && l.hair === "crew" && l.tint === "chestnut" && l.melee === "clip" && l.accessory === "none" && l.mark === "none");
+}
+check("old square jaw stays square", unpackLook("401000000")?.face === "square");
+check("old dark skin stays dark", unpackLook("301000000")?.skin === "deep");
+check("old bat pack still opens", unpackLook("10100000a")?.melee === "bat");
+check("isPackedLook drops junk", !isPackedLook("look") && !isPackedLook("9999999") && !isPackedLook("zzzzzzzzzzzzz") && !isPackedLook(""));
+check("parseLook reads objects", parseLook({ face: "sharp", hat: "ushanka" })?.face === "sharp");
+check("old object keeps its skin", parseLook({ face: "umber" })?.skin === "deep");
+check("object look fills the rest", parseLook({ face: "soft" })?.accessory === "none" && parseLook({ face: "soft" })?.melee === "clip");
+for (let i = 0; i < 200; i++) {
+  const l = randomLook("bat");
+  if (packLook(unpackLook(packLook(l))!) !== packLook(l) || l.melee !== "bat") check("random look round-trips", false, packLook(l));
+}
 
-check("hair other than buzz clears hat", applyLookChoice({ ...DEFAULT_LOOK, hat: "helmet", hair: "buzz" }, "hair", "mop").hat === "none");
-check("hat other than none forces buzz", applyLookChoice({ ...DEFAULT_LOOK, hair: "mop" }, "hat", "boonie").hair === HAIR_UNDER_HAT);
-check("buzz keeps a hat", applyLookChoice({ ...DEFAULT_LOOK, hat: "helmet", hair: "buzz" }, "hair", "buzz").hat === "helmet");
-check("packed mop+helmet keeps the hat", unpackLook("2144032")?.hat === "helmet" && unpackLook("2144032")?.hair === "buzz");
+check("any hair goes with any hat", applyLookChoice({ ...DEFAULT_LOOK, hat: "helmet" }, "hair", "mop").hat === "helmet" && applyLookChoice({ ...DEFAULT_LOOK, hair: "mop" }, "hat", "boonie").hair === "mop");
+check("a choice that does not exist changes nothing", packLook(applyLookChoice(DEFAULT_LOOK, "hair", "wig")) === packed);
 
 for (const slot of LOOK_SLOTS) {
   for (const opt of slot.options) {
@@ -105,18 +108,18 @@ const mix = resolveLook("2144032");
 const mixed = new THREE.Group();
 buildPawn(mixed, "stone", 3, mix);
 check("legacy mixed look dresses", mixed.userData.lookId === packLook(mix));
-check("legacy mixed look is v3", mixed.userData.lookId === "210403200");
+check("legacy mixed look becomes v4", mixed.userData.lookId.length === 13);
 
 const newBeard = packLook({ ...DEFAULT_LOOK, beard: "walrus" });
 check("new beard uses digit 9", newBeard[1] === "9");
 check("new beard round-trips", unpackLook(newBeard)?.beard === "walrus");
 
 const glasses = packLook({ ...DEFAULT_LOOK, accessory: "glasses" });
-check("accessory sits before melee", glasses.length === 9 && glasses[7] === "1" && glasses.endsWith("0"));
+check("accessory sits before melee", glasses[7] === "1");
 check("accessory round-trips", unpackLook(glasses)?.accessory === "glasses");
 
 const bat = packLook({ ...DEFAULT_LOOK, melee: "bat" });
-check("bat pack uses a", bat.endsWith("a"));
+check("bat pack uses a", bat[8] === "a");
 check("bat round-trips", unpackLook(bat)?.melee === "bat");
 check("melee choice does not change reach", meleeReach() === tuning.melee);
 
@@ -124,7 +127,7 @@ const a = lookFor(4);
 const b = lookFor(4);
 check("bot looks are stable", packLook(a) === packLook(b));
 check("bot looks differ by id", packLook(lookFor(0)) !== packLook(lookFor(1)));
-check("bot looks obey hair/hat", a.hat === "none" || a.hair === HAIR_UNDER_HAT);
+check("ten bots, ten faces", new Set(Array.from({ length: 10 }, (_, i) => packLook(lookFor(i)))).size === 10);
 
 check("three figure styles", MESH_STYLES.length === 3);
 check("figure ids unique", new Set(MESH_STYLES.map((s) => s.id)).size === 3);

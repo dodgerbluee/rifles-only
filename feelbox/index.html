@@ -47,6 +47,9 @@
     </div>
     <div id="hitmark"><i></i><i></i><i></i><i></i></div>
     <div id="kill-note" aria-hidden="true"></div>
+    <div id="hurt-dir" aria-hidden="true"></div>
+    <div id="marks" aria-hidden="true"></div>
+    <div id="callout" role="status"></div>
 
     <div id="match-bar">
       <div id="ember-score">0</div>
@@ -279,6 +282,10 @@
             <p class="home-lead">Your name, aim and sound.</p>
             <label class="locker-name"><span>Name</span><input id="locker-name" type="text" maxlength="18" /></label>
             <label class="admin-knob"><span>Mouse sensitivity</span><input id="set-sens" type="range" min="0.15" max="4" step="0.05" /><b id="set-sens-v">1.00</b></label>
+            <label class="admin-knob"><span>Aimed sensitivity</span><input id="set-aim" type="range" min="0.3" max="2" step="0.05" /><b id="set-aim-v">1.00</b></label>
+            <label class="admin-knob"><span>Field of view</span><input id="set-fov" type="range" min="65" max="100" step="1" /><b id="set-fov-v">90</b></label>
+            <label class="admin-knob"><span>View motion</span><input id="set-motion" type="range" min="0" max="1" step="0.05" /><b id="set-motion-v">100%</b></label>
+            <label class="admin-check"><input id="set-markers" type="checkbox" /> Show teammate and site markers</label>
             <label class="admin-knob"><span>Sound</span><input id="set-vol" type="range" min="0" max="1" step="0.01" /><b id="set-vol-v">70%</b></label>
             <label class="admin-knob"><span>Graphics</span><select id="set-quality"><option value="low">Low, for laptops</option><option value="medium">Medium</option><option value="high">High</option></select></label>
             <div class="admin-knob"><span>Team</span><div id="set-team"></div></div>
@@ -288,23 +295,22 @@
             <div class="model-layout">
               <div class="model-catalog">
                 <h2 class="settings-pane-title" id="settings-model-h">Model</h2>
-                <p class="home-lead">Pick a figure, then a part. Drag the view to turn it.</p>
-                <label class="admin-select" id="locker-mesh-row"><span>Figure</span><select id="locker-mesh"></select></label>
-                <p id="locker-mesh-blurb" class="locker-hint"></p>
+                <p class="home-lead">Drag the figure to turn it, scroll to come closer.</p>
                 <div id="locker-look">
-                  <div id="locker-secs" class="locker-secs" aria-label="Look parts"></div>
-                  <p id="locker-slot-hint" class="locker-slot-hint"></p>
-                  <div id="locker-opts" class="locker-opts" aria-label="Look options"></div>
+                  <div id="locker-secs" class="locker-secs" role="group" aria-label="Parts"></div>
+                  <div id="locker-opts" class="locker-opts"></div>
                 </div>
                 <div class="model-catalog-foot">
-                  <p class="locker-label">Preview side</p>
-                  <div id="locker-sides">
-                    <button type="button" data-side="ember">Ember</button>
-                    <button type="button" data-side="stone">Stone</button>
+                  <div class="locker-row">
+                    <button type="button" id="locker-random">Surprise me</button>
+                    <div id="locker-sides" role="group" aria-label="Preview side">
+                      <button type="button" data-side="ember">Ember</button>
+                      <button type="button" data-side="stone">Stone</button>
+                    </div>
                   </div>
-                  <div class="locker-footer">
-                    <button type="button" id="locker-save-look">Save character</button>
-                  </div>
+                  <button type="button" id="locker-save-look">Save character</button>
+                  <label class="admin-select" id="locker-mesh-row"><span>Figure</span><select id="locker-mesh"></select></label>
+                  <p id="locker-mesh-blurb" class="locker-hint"></p>
                 </div>
               </div>
               <div class="model-detail" id="locker-detail-stage" aria-label="Detail preview">

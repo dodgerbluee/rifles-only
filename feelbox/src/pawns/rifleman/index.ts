@@ -3,27 +3,18 @@ import * as T from "three";
 import type { Team } from "../../match";
 import type { PawnParts, PawnSkin } from "../../pawn";
 import { resolveLook, packLook, skinFromLook, type Appearance } from "../../look";
-import type { Forge } from "../../forge";
-import { sculptHead } from "./head";
 import { BODY_Y, HIP_X, HIP_Y, SHIN, THIGH } from "./bones";
 import { glove } from "./kit";
 import { rigPawn } from "./motion";
-import { BONE, BONES, bindInverses, bodyGeometry } from "./skin";
-import { PALETTES, headMaterial, soldierMaterial } from "./palette";
+import { BONE, BONES, bindInverses } from "./skin";
+import { dress } from "./tailor";
+import { headMaterial, soldierMaterial } from "./palette";
 
 const hidden = new T.MeshBasicMaterial({ visible: false });
 
-// Outfits repeat across a match and every respawn, so parts are cached by the
-// choices that shape them. Disposing one only drops its GPU copy; it uploads
-// again if another soldier still wears it.
-const parts = new Map<string, T.BufferGeometry>();
-function cached(key: string, build: () => T.BufferGeometry) {
-  let g = parts.get(key);
-  if (!g) parts.set(key, (g = build()));
-  return g;
-}
-function part(key: string, build: () => Forge, material: T.Material) {
-  const m = new T.Mesh(cached(key, () => build().geometry()), material);
+const gloves: T.BufferGeometry[] = [];
+
+function worn(m: T.Mesh) {
   m.castShadow = m.receiveShadow = true;
   m.raycast = () => {};
   return m;
@@ -35,6 +26,7 @@ export function buildRifleman(
   botId?: number,
   kit?: PawnSkin | Appearance | string,
 ): PawnParts {
+  const was = root.userData.worn as { suit: T.Mesh; face: T.Mesh } | undefined;
   root.traverse((o) => {
     if (o instanceof T.Mesh) o.geometry.dispose();
   });
@@ -81,11 +73,10 @@ export function buildRifleman(
   const [left, right] = sides as [(typeof sides)[0], (typeof sides)[0]];
   const walk = { lHip: left.hip, rHip: right.hip, lKnee: left.knee, rKnee: right.knee };
 
-  const fabric = typeof document !== "undefined" ? soldierMaterial() : null;
+  const fabric = typeof document !== "undefined" ? soldierMaterial(!!root.userData.fine) : null;
   let skeleton: T.Skeleton | undefined;
   if (fabric) {
-    const c = PALETTES[team];
-    const wrap = look.accessory === "scarf";
+    const fine = !!root.userData.fine;
     const bones: T.Object3D[] = new Array(BONES);
     bones[BONE.pelvis] = pelvis;
     bones[BONE.chest] = body;
@@ -98,21 +89,20 @@ export function buildRifleman(
     });
     // Any node can drive a skeleton; it only reads world matrices.
     skeleton = new T.Skeleton(bones as T.Bone[], bindInverses());
-    const suit = new T.SkinnedMesh(
-      cached(`suit|${wrap}|${team}|${look.shirt}|${look.pants}|${look.shoes}`, () => bodyGeometry(look, c)),
-      fabric,
-    );
+    const suit = new T.SkinnedMesh(new T.BufferGeometry(), fabric);
+    dress(suit, { what: "suit", look, team }, fine, was?.suit.geometry);
     suit.bind(skeleton, new T.Matrix4());
     // Covers every pose, so culling never has to measure the skin.
     suit.boundingSphere = new T.Sphere(new T.Vector3(0, 0.8, 0), 1.7);
-    suit.castShadow = suit.receiveShadow = true;
-    suit.raycast = () => {};
+    worn(suit);
     suit.userData.fieldUniform = true;
     cloth.push(suit);
     root.add(suit);
-    const { face, beard, hair, hat, accessory } = look;
-    head.add(part(`head|${team}|${face}|${beard}|${hair}|${hat}|${accessory}`, () => sculptHead(look, 0, 0, c), headMaterial()));
-    sides.forEach((s, i) => s.hand.add(part(`glove|${i}`, () => glove(i ? -1 : 1), headMaterial())));
+    const face = worn(new T.Mesh(new T.BufferGeometry(), headMaterial()));
+    dress(face, { what: "head", look, team }, fine, was?.face.geometry);
+    root.userData.worn = { suit, face };
+    head.add(face);
+    sides.forEach((s, i) => s.hand.add(worn(new T.Mesh((gloves[i] ??= glove(i ? -1 : 1).geometry()), headMaterial()))));
     held.add(carriedKar());
   }
   Object.assign(root.userData, {

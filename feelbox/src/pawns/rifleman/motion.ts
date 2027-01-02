@@ -66,13 +66,15 @@ type State = {
   /** 0 standing, 1 on the ground. */
   fall: number;
   way: number;
+  /** Where the shot is pushing, in the pawn's own frame. NaN when nobody said. */
+  shove: number;
   clock: number;
   seed: number;
 };
 
 const fresh = (seed: number): State => ({
   stance: "stand", known: false, x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, stride: 0, go: 0, step: 0, aim: 0, pitch: 0, crouch: 0, prone: 0,
-  leanX: 0, leanZ: 0, hips: 0, turn: 0, kick: 0, raised: 0, hurt: 0, hurtSide: 1, fall: 0, way: 0, clock: 0, seed,
+  leanX: 0, leanZ: 0, hips: 0, turn: 0, kick: 0, raised: 0, hurt: 0, hurtSide: 1, fall: 0, way: 0, shove: NaN, clock: 0, seed,
 });
 
 const TAU = Math.PI * 2;
@@ -137,6 +139,23 @@ export function kickPawn(root: THREE.Object3D) {
   if (s) s.kick = s.raised = 1;
 }
 
+/** The ways a body can go down: 0 is onto the back. */
+const WAYS = [0, Math.PI, 0.7, Math.PI - 0.8];
+export function wayFrom(shove: number) {
+  let best = 0;
+  for (let i = 1; i < WAYS.length; i++) if (Math.abs(wrap(WAYS[i]! - shove)) < Math.abs(wrap(WAYS[best]! - shove))) best = i;
+  return best;
+}
+
+/** Push along a world direction. If this is the shot that drops them, they fall with it. */
+export function shovePawn(root: THREE.Object3D, dx: number, dz: number) {
+  const s = states.get(root);
+  if (!s) return;
+  const c = Math.cos(root.rotation.y),
+    n = Math.sin(root.rotation.y);
+  s.shove = Math.atan2(dx * c - dz * n, dx * n + dz * c);
+}
+
 export function flinchPawn(root: THREE.Object3D) {
   const s = states.get(root);
   if (!s) return;
@@ -168,7 +187,11 @@ export function movePawn(root: THREE.Object3D, dt: number, act: Act) {
   dt = Math.min(dt, 0.25);
 
   const down = act.stance === "down";
-  if (down && s.fall === 0) s.way = Math.floor((Math.sin(s.seed * 12.9 + s.clock * 7.3) * 0.5 + 0.5) * 3.999);
+  if (down && s.fall === 0) {
+    const luck = Math.sin(s.seed * 12.9 + s.clock * 7.3) * 0.5 + 0.5;
+    s.way = Number.isNaN(s.shove) ? Math.floor(luck * 3.999) : wayFrom(s.shove);
+    s.shove = NaN;
+  }
   if (!down && s.fall > 0) Object.assign(s, { fall: 0, vx: 0, vz: 0, kick: 0, hurt: 0 });
   s.stance = act.stance;
   s.clock += dt;
@@ -299,7 +322,7 @@ function solve(root: THREE.Object3D, j: Joints, s: State) {
   const fall = s.fall;
   const tip = fall ? Math.pow(ramp(fall, 0.05, 1), 1.25) : 0;
   const buckle = fall ? ramp(fall, 0, 0.62) : 0;
-  const face = [0, Math.PI, 0.7, Math.PI - 0.8][s.way]!; // 0 is onto the back
+  const face = WAYS[s.way]!; // 0 is onto the back
   if (fall) {
     const fx = Math.sin(face),
       fz = Math.cos(face);

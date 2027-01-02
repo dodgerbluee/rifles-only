@@ -1,49 +1,13 @@
-import { consumeStride, GAIT_PER_DIST, type Stride } from "./pawn";
+import { consumeStride, GAIT_PER_DIST } from "./pawn";
+import type { Stride } from "./pawn";
 
-let own: AudioContext | null = null;
-let volume = 0.7;
+/** Turns movement into footfalls. What a footfall sounds like is the caller's business. */
 let gait = 0;
 let lastX = 0;
 let lastZ = 0;
 let primed = false;
 
-export function setStepVolume(v: number) {
-  volume = Math.max(0, Math.min(1, v));
-}
-
-export function playStep(side: Stride, intensity = 1, ctx?: AudioContext | null) {
-  const audio = ctx ?? own ?? (own = new AudioContext());
-  if (audio.state === "suspended") void audio.resume();
-  const dur = 0.1;
-  const n = audio.createBufferSource();
-  const buf = audio.createBuffer(1, Math.max(1, Math.floor(audio.sampleRate * dur)), audio.sampleRate);
-  const data = buf.getChannelData(0);
-  for (let i = 0; i < data.length; i++) {
-    const t = i / data.length;
-    data[i] = (Math.random() * 2 - 1) * (1 - t) * (1 - t);
-  }
-  n.buffer = buf;
-  const f = audio.createBiquadFilter();
-  f.type = "bandpass";
-  const hz = (side === "left" ? 200 : 248) + Math.random() * 36;
-  f.frequency.value = hz;
-  f.Q.value = 0.85;
-  const g = audio.createGain();
-  const gain = 0.048 * volume * Math.max(0.15, intensity);
-  g.gain.value = gain;
-  const pan = audio.createStereoPanner();
-  pan.pan.value = side === "left" ? -0.18 : 0.18;
-  n.connect(f);
-  f.connect(g);
-  g.connect(pan);
-  pan.connect(audio.destination);
-  f.frequency.exponentialRampToValueAtTime(Math.max(80, hz * 0.42), audio.currentTime + 0.075);
-  g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + dur);
-  n.start();
-  n.stop(audio.currentTime + dur);
-}
-
-export function tickSteps(state: {
+export type StepState = {
   x: number;
   z: number;
   grounded: boolean;
@@ -51,8 +15,10 @@ export function tickSteps(state: {
   crouch?: boolean;
   ads?: boolean;
   prone?: boolean;
-  ctx?: AudioContext | null;
-}) {
+};
+
+/** Call every frame with your own position. */
+export function tickSteps(state: StepState, play: (side: Stride, gain: number) => void) {
   if (!primed) {
     lastX = state.x;
     lastZ = state.z;
@@ -72,13 +38,29 @@ export function tickSteps(state: {
   const prev = gait;
   gait += dist * GAIT_PER_DIST;
   const side = consumeStride(prev, gait);
-  if (!side) return;
-  playStep(side, stepGain(state), state.ctx);
+  if (side) play(side, stepGain(state));
 }
 
-function stepGain(state: { crouch?: boolean; ads?: boolean; prone?: boolean }) {
-  if (state.prone) return 0.32;
-  if (state.crouch && state.ads) return 0.4;
-  if (state.crouch || state.ads) return 0.52;
-  return 1.18;
+/** Going low or going slow is how you go quietly. */
+export function stepGain(state: { crouch?: boolean; ads?: boolean; prone?: boolean }) {
+  if (state.prone) return 0.22;
+  if (state.crouch && state.ads) return 0.28;
+  if (state.crouch) return 0.34;
+  if (state.ads) return 0.5;
+  return 1;
+}
+
+/** Other people's feet, read off the walk cycle so the sound lands with the boot. */
+export function createPawnSteps() {
+  const was = new Map<number, number>();
+  return {
+    tick(id: number, gaitNow: number): Stride | null {
+      const prev = was.get(id);
+      was.set(id, gaitNow);
+      // A rebuilt or teleported pawn jumps its gait; that is not a footstep.
+      if (prev == null || gaitNow - prev > 1.5) return null;
+      return consumeStride(prev, gaitNow);
+    },
+    clear: () => was.clear(),
+  };
 }

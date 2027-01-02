@@ -3,6 +3,8 @@ import * as THREE from "three";
 import { Detail } from "./detail";
 import type { Team } from "./match";
 import {
+  SKINTONES,
+  TINTS,
   packLook,
   resolveLook,
   skinFromLook,
@@ -14,6 +16,8 @@ import {
   type PantsId,
   type ShirtId,
   type ShoesId,
+  type SkinId,
+  type TintId,
 } from "./look";
 import { makeWorldKar } from "./weapons";
 import { MESH_BUILDERS, type MeshId } from "./pawns/index";
@@ -62,20 +66,8 @@ const EMBER = 0xe44930;
 const STONE = 0x3066c7;
 const BOOT = 0x1c1814;
 const STEEL = 0x303950;
-const FACE_HEX: Record<Appearance["face"], number> = {
-  pale: 0xe0c4a8,
-  tan: 0xc4a07a,
-  olive: 0x8a6a48,
-  umber: 0x5a3a28,
-  square: 0xb89268,
-};
-const HAIR_HEX: Record<HairId, number> = {
-  buzz: 0x29273c,
-  crew: 0x42304a,
-  mop: 0xcc8541,
-  fade: 0x272e48,
-  bun: 0x853b3d,
-};
+const FACE_HEX = Object.fromEntries(SKINTONES.map((o) => [o.id, o.chip!])) as Record<SkinId, number>;
+const HAIR_HEX = Object.fromEntries(TINTS.map((o) => [o.id, o.chip!])) as Record<TintId, number>;
 const BEARD_HEX = 0x2a2018;
 const _up = new THREE.Vector3(0, 1, 0);
 const _dir = new THREE.Vector3();
@@ -285,7 +277,7 @@ function classicPawn(team: Team, look: Appearance): PawnParts {
     mat(color, 0.85),
   );
   body.position.y = 0.78;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), mat(FACE_HEX[look.face], 0.7));
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), mat(FACE_HEX[look.skin], 0.7));
   head.position.y = 1.68;
   const helm = new THREE.Mesh(
     new THREE.SphereGeometry(0.255, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
@@ -313,11 +305,11 @@ function kitFor(team: Team, look: Appearance): Kit {
   return {
     tunic: mat(teamCloth(team), plate ? 0.42 : 0.82, plate ? 0.45 : 0.04),
     pants: mat(ember ? 0x643448 : 0x29395e, look.pants === "armor" ? 0.4 : 0.9, look.pants === "armor" ? 0.45 : 0.04),
-    flesh: mat(FACE_HEX[look.face], 0.72),
+    flesh: mat(FACE_HEX[look.skin], 0.72),
     boot: shoeMat(look.shoes),
     helm: mat(teamHelm(team), look.hat === "helmet" ? 0.5 : 0.72, look.hat === "helmet" ? 0.22 : 0.06),
     plate: mat(STEEL, 0.48, 0.35),
-    hair: mat(HAIR_HEX[look.hair], 0.88),
+    hair: mat(HAIR_HEX[look.tint], 0.88),
   };
 }
 
@@ -454,7 +446,7 @@ function dressPawn({ body, head, rifle, walk, cloth }: PawnParts, team: Team, lo
     }
   }
 
-  addPortrait(head, look, FACE_HEX[look.face], HAIR_HEX[look.hair], team === "stone");
+  addPortrait(head, look, FACE_HEX[look.skin], HAIR_HEX[look.tint], team === "stone");
 
   const gun = new Detail();
   gun.box(0x80482a, 0, -0.02, -0.064, 0.054, 0.044, 0.395);
@@ -524,8 +516,8 @@ function makeHead(look: Appearance, k: Kit) {
   const head =
     look.face === "square"
       ? new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.3, 0.3), k.flesh)
-      : new THREE.Mesh(new THREE.SphereGeometry(look.face === "pale" ? 0.175 : look.face === "umber" ? 0.168 : 0.17, 12, 10), k.flesh);
-  if (look.face === "olive") head.scale.set(0.92, 1.08, 1);
+      : new THREE.Mesh(new THREE.SphereGeometry(look.face === "round" ? 0.175 : 0.17, 12, 10), k.flesh);
+  if (look.face === "lean") head.scale.set(0.92, 1.08, 1);
   const eyeM = mat(0x1a1410, 0.4);
   const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.028, 0.03), eyeM);
   eyeL.position.set(-0.055, 0.02, -0.14);

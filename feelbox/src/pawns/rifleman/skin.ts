@@ -3,7 +3,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { smoothstep } from "../../forge";
 import type { Appearance } from "../../look";
 import { ARM, BODY_Y, HIP_X, HIP_Y, SHIN, THIGH, along, bindBack, shoulderAt } from "./bones";
-import { boot, leg, sleeves, uniform } from "./kit";
+import { bands, boot, coat, gear, onArm, trousers } from "./kit";
 import type { Palette } from "./palette";
 
 /** Bone order in the skeleton. Sides come as +X then -X. */
@@ -34,12 +34,12 @@ function bind(g: THREE.BufferGeometry, place: THREE.Matrix4, weigh: Weigh) {
 }
 
 /** Waist to chest, and below the belt the skirt swings with the thighs. */
-const coat: Weigh = (p) => {
+const trunk: Weigh = (p) => {
   const y = p.y - BODY_Y;
   // The pack hangs off the shoulders in one piece.
-  const pack = y > -0.15 && p.z > 0.118;
+  const pack = y > -0.15 && p.z > 0.142;
   const chest = pack ? 1 : smoothstep(y, -0.2, 0.06);
-  const skirt = smoothstep(-y, 0.21, 0.36) * 0.62;
+  const skirt = Math.max(smoothstep(-y, 0.21, 0.36) * 0.62, smoothstep(-y, 0.3, 0.5) * 0.96);
   const side = smoothstep(p.x, -0.09, 0.09);
   const low = 1 - chest;
   return [
@@ -48,6 +48,15 @@ const coat: Weigh = (p) => {
     [BONE.hip[0], low * skirt * side],
     [BONE.hip[1], low * skirt * (1 - side)],
   ];
+};
+
+/** Trunk and sleeves are one surface, so each point is shared out by which it lies on. */
+const coatCloth: Weigh = (p) => {
+  const k = onArm(p.x * 1000, (p.y - BODY_Y) * 1000, p.z * 1000);
+  const out = k < 1 ? trunk(p).map(([b, w]) => [b, w * (1 - k)] as [number, number]) : [];
+  if (k > 0) for (const [b, w] of arm(p)) out.push([b, w * k]);
+  const chest = out.filter((w) => w[0] === BONE.chest).reduce((t, w) => t + w[1], 0);
+  return [[BONE.chest, chest] as [number, number], ...out.filter((w) => w[0] !== BONE.chest)].sort((a, b) => b[1] - a[1]);
 };
 
 const trouser = (i: 0 | 1): Weigh => (p) => {
@@ -78,21 +87,19 @@ const arm: Weigh = (p) => {
   ];
 };
 
-/** Coat, sleeves, trousers and boots as one surface that bends at the joints. */
-export function bodyGeometry(look: Appearance, c: Palette) {
+/** Coat, kit, trousers and boots as one surface that bends at the joints. `cell` is the cloth's grid in mm. */
+export function bodyGeometry(look: Appearance, c: Palette, cell = 13) {
   const at = (x: number, y: number) => new THREE.Matrix4().makeTranslation(x, y, 0);
+  const chest = at(0, BODY_Y);
   const parts = [
-    bind(uniform(look, 0, 0, c).geometry(), at(0, BODY_Y), coat),
-    bind(sleeves(look, 0, 0, c).geometry(), at(0, BODY_Y), arm),
+    bind(coat(look, c, cell).geometry(), chest, coatCloth),
+    bind(gear(look, c).geometry(), chest, trunk),
+    bind(bands(look, c).geometry(), chest, arm),
+    bind(trousers(look, c, cell).geometry(), at(0, HIP_Y), (p) => trouser(p.x > 0 ? 0 : 1)(p)),
   ];
   for (const i of [0, 1] as const) {
     const d = i ? -1 : 1;
-    const shin = at(d * HIP_X, HIP_Y - THIGH);
-    parts.push(
-      bind(leg(look, d, false, c).geometry(), at(d * HIP_X, HIP_Y), trouser(i)),
-      bind(leg(look, d, true, c).geometry(), shin, trouser(i)),
-      bind(boot(look, d, c).geometry(), shin, () => [[BONE.foot[i], 1]]),
-    );
+    parts.push(bind(boot(look, d, c, Math.min(12, cell * 0.68)).geometry(), at(d * HIP_X, HIP_Y - THIGH), trouser(i)));
   }
   const g = mergeGeometries(parts);
   for (const p of parts) p.dispose();
