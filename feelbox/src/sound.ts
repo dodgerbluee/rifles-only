@@ -290,6 +290,57 @@ export function wireTick(c: AudioContext, x: number, z: number, left: number) {
 }
 
 /** Wind, or rain, under everything. */
+/** One held note of low brass: three reeds slightly apart, opening as the player leans in. */
+function horn(at: number, dur: number, hz: number, gain: number, open: number, out: AudioNode) {
+  const c = ctx!;
+  const lip = c.createBiquadFilter();
+  lip.type = "lowpass";
+  lip.Q.value = 0.8;
+  lip.frequency.setValueAtTime(hz * 1.2, at);
+  lip.frequency.linearRampToValueAtTime(hz * open, at + Math.min(0.16, dur * 0.4));
+  lip.frequency.exponentialRampToValueAtTime(hz * 1.1, at + dur);
+  const g = c.createGain();
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.linearRampToValueAtTime(gain, at + 0.07);
+  g.gain.setValueAtTime(gain, at + dur * 0.45);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  lip.connect(g).connect(out);
+  for (const cents of [-7, 0, 6]) {
+    const o = c.createOscillator();
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(hz * 0.985, at);
+    o.frequency.linearRampToValueAtTime(hz, at + 0.06);
+    o.detune.value = cents;
+    o.connect(lip);
+    o.start(at);
+    o.stop(at + dur + 0.02);
+  }
+}
+
+/** A big drum struck once across a field. */
+function drum(at: number, gain: number, out: AudioNode) {
+  thump(at, 0.7, gain, 92, 41, out);
+  thump(at, 0.16, gain * 0.5, 190, 70, out);
+  burst(at, 0.09, gain * 0.35, "lowpass", 900, 160, out);
+}
+
+/** The round is over. Won: two drum strokes and the brass climbs. Lost: one, and it sinks. */
+export function roundOver(c: AudioContext, win: boolean) {
+  boot(c);
+  const { out, at } = placed(ear.x, ear.z, 10);
+  out.gain.value = win ? 0.5 : 0.85;
+  drum(at, 0.75, out);
+  if (win) {
+    horn(at + 0.02, 0.42, 98, 0.11, 5, out);
+    horn(at + 0.02, 0.42, 146.8, 0.09, 5, out);
+    drum(at + 0.36, 0.9, out);
+    for (const [hz, g] of [[98, 0.12], [130.8, 0.1], [196, 0.1], [329.6, 0.055]] as const) horn(at + 0.37, 1.7, hz, g, 6, out);
+  } else {
+    for (const [hz, g] of [[110, 0.11], [130.8, 0.09]] as const) horn(at + 0.02, 0.6, hz, g, 3, out);
+    for (const [hz, g] of [[82.4, 0.13], [123.5, 0.08], [98, 0.07]] as const) horn(at + 0.52, 1.7, hz, g, 2.6, out);
+  }
+}
+
 export function weatherBed(c: AudioContext, place: Place) {
   boot(c);
   bed?.stop();

@@ -9,7 +9,7 @@ import { drawStage, frontSlice, fx, initStage, lens, setPlumes, setQuality, tick
 import { finishMap } from "./maps/finish";
 import { Showreel } from "./showreel";
 import "./reel.css";
-import { stopBed, boltWork, explosion, farShot, ownShot, setListener, setMix, snapPast, strike, weatherBed, wireArmed, wireDead, wireOpen, wireSetDown, wireSnip, wireTick, wireWind } from "./sound";
+import { stopBed, boltWork, explosion, farShot, ownShot, roundOver, setListener, setMix, snapPast, strike, weatherBed, wireArmed, wireDead, wireOpen, wireSetDown, wireSnip, wireTick, wireWind } from "./sound";
 import { tintArms } from "./hands";
 import { nadeGeometry, nadeMesh } from "./nades";
 import { collideXZ, groundHeight, inSite, rayShot, rayWorld, spawnYaw, walkMove } from "./world";
@@ -2864,7 +2864,7 @@ function refreshMeleeView() {
   if (knife.visible) poseKnifeRest(knife);
 }
 
-const NADE_REST = new THREE.Vector3(0.17, -0.13, -0.37);
+const NADE_REST = new THREE.Vector3(0.155, -0.12, -0.3);
 const nadeView = new THREE.Group();
 const nadeBody = nadeMesh("smoke");
 nadeView.add(nadeBody);
@@ -5023,6 +5023,8 @@ function applyReelHands(cam: Pose) {
   g.rotation.y = cam.ads ? 0 : 0.22;
   g.rotation.z = (cam.ads ? 0 : 0.06) + cam.punchY * (wrap ? 0 : 0.05);
   poseBolt(hold, 0);
+  // Our own reload may have been cut off half way, with the clip still in the guide.
+  poseAmmo(hold, RIFLES[kind].mag, RIFLES[kind].mag, 0);
   poseAdsMask(hold, wrap);
   hold.root.updateMatrixWorld(true);
   if (throwing) poseThrow(nadeView, cam.throw ?? 0, !!cam.throwDrop);
@@ -5301,18 +5303,6 @@ function applyNadePop(pop: NadePop, fxOnly = false) {
   }
 }
 
-function roundSting(win: boolean) {
-  if (win) {
-    bang(523, 0.11, 0.09);
-    bang(659, 0.14, 0.08);
-    bang(784, 0.28, 0.1);
-  } else {
-    bang(392, 0.16, 0.08);
-    bang(311, 0.22, 0.07);
-    bang(247, 0.4, 0.1);
-  }
-}
-
 function detonateWire(x: number, y: number, z: number) {
   playBlast(x, y, z, true);
   const plant = plantingTeam(match);
@@ -5420,6 +5410,7 @@ function poseReelRifle(pov: { aim: boolean; since: number }, dt: number) {
   const boltK = THREE.MathUtils.clamp((pov.since - 0.2) / 1.05, 0, 1) % 1;
   if (pov.aim) dipForBolt(hold.root, boltK);
   poseBolt(hold, boltK);
+  poseAmmo(hold, RIFLES.kar.mag, RIFLES.kar.mag, 0);
   hold.root.updateMatrixWorld(true);
   poseHeldHands(hold, { aiming: pov.aim, rifleOn: true, boltK, knifeOn: false, nadeOn: false, bash: 0 });
 }
@@ -5756,7 +5747,7 @@ function frame(now: number) {
     const you = slotById(match, playerId);
     const win = !!you && match.lastWinner === you.team;
     setRoundResult(win ? "Round Victory!" : "Round Loss!", win);
-    roundSting(win);
+    roundOver(sound(), win);
   }
   if (inMatch() && match.phase === "bestplay" && seenPhase !== "bestplay") {
     recordSnap();

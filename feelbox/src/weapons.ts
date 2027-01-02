@@ -289,8 +289,8 @@ function makeBolt(root: THREE.Group, id: RifleId) {
   return bolt;
 }
 
-/** Rifle at the hip: far enough out to show both hands on the stock. */
-const HIP = new THREE.Vector3(0.15, -0.14, -0.27);
+/** Rifle at the hip: close enough to fill the corner, far enough to keep the bolt in view. */
+const HIP = new THREE.Vector3(0.135, -0.118, -0.19);
 
 function assemble(id: RifleId, adsPos: THREE.Vector3, irons: (root: THREE.Group) => void): RifleView {
   const root = new THREE.Group();
@@ -563,7 +563,7 @@ export function poseThrow(nade: THREE.Group, k: number, drop = false) {
 
 export function poseKnifeRest(knife: THREE.Group) {
   knife.rotation.set(-0.62, 0.5, 0.42);
-  knife.position.set(0.2, -0.13, -0.34);
+  knife.position.set(0.18, -0.12, -0.28);
 }
 
 /** Diagonal cut across the camera, blade leading. k=0..1. */
