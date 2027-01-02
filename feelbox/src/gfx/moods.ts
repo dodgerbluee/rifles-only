@@ -6,7 +6,7 @@ import type { MapId } from "../maps/kit";
  */
 export type RGB = [number, number, number];
 export type Weather = "snow" | "blizzard" | "rain" | "dust" | "motes" | "embers";
-export type Skyline = "docks" | "harbor" | "depot" | "village" | "quarry" | "rail" | "desert";
+export type Skyline = "docks" | "harbor" | "depot" | "village" | "quarry" | "rail" | "desert" | "coast" | "forest";
 
 export type Mood = {
   /** Azimuth and elevation of the key light, degrees. */
@@ -156,6 +156,38 @@ export const MOODS: Record<MapId, Mood> = {
     tint: { lime: [1.08, 0.94, 0.76], dirt: [1.02, 0.88, 0.7] },
     grade: { shadows: [0.93, 0.97, 1.12], highlights: [1.06, 1.01, 0.92], saturation: 1.07, contrast: 1.06 },
     skyline: "desert",
+  }),
+  // Noon over the water: white stone, hard shade, a sea breeze.
+  bastion: mood({
+    sun: { az: 205, el: 50, color: [1, 0.93, 0.8], power: 5, disc: 1 },
+    sky: { zenith: [0.055, 0.19, 0.56], horizon: [0.5, 0.7, 0.88], glow: [1.25, 1.15, 0.95], cloud: [1, 1, 1], cover: 0.36, stars: 0, aurora: 0 },
+    fill: { sky: [0.55, 0.76, 1.05], ground: [0.52, 0.47, 0.38], power: 1.25 },
+    fog: { color: [0.5, 0.66, 0.8], density: 0.0042, height: 9, shafts: 0.5 },
+    weather: "motes",
+    amount: 0.35,
+    snow: 0,
+    wet: 0,
+    lamp: { color: [1, 0.62, 0.28], power: 20, halo: 0.6 },
+    lit: 0,
+    tint: { lime: [1.14, 1.2, 1.27], cobble: [1.5, 1.4, 1.22], wood: [1.08, 1, 0.92] },
+    grade: { shadows: [0.95, 0.99, 1.09], highlights: [1.03, 1.01, 0.97], saturation: 1.1, contrast: 1.06 },
+    skyline: "coast",
+  }),
+  // Early sun through wet pines. Sawdust, resin and mist.
+  sawmill: mood({
+    sun: { az: 128, el: 27, color: [1, 0.83, 0.56], power: 4.2, disc: 0.8 },
+    sky: { zenith: [0.17, 0.3, 0.4], horizon: [0.56, 0.64, 0.58], glow: [1.5, 1.15, 0.66], cloud: [0.66, 0.7, 0.68], cover: 0.6, stars: 0, aurora: 0 },
+    fill: { sky: [0.6, 0.78, 0.8], ground: [0.27, 0.26, 0.17], power: 1.2 },
+    fog: { color: [0.37, 0.46, 0.41], density: 0.0105, height: 7, shafts: 1.7 },
+    weather: "motes",
+    amount: 0.9,
+    snow: 0,
+    wet: 0.45,
+    lamp: { color: [1, 0.64, 0.3], power: 22, halo: 0.7 },
+    lit: 0.25,
+    tint: { wood: [1.12, 0.98, 0.84], dirt: [0.9, 0.8, 0.62], grass: [1.15, 1.2, 1] },
+    grade: { shadows: [0.94, 1.02, 1.03], highlights: [1.06, 1.01, 0.91], saturation: 1.07, contrast: 1.07 },
+    skyline: "forest",
   }),
 };
 

@@ -22,9 +22,11 @@ export function skyline(b: Build, world: World, mood: Mood) {
     }
   };
   // Land beyond the lot.
-  const kind = mood.snow > 0 ? "snow" : mood.skyline === "desert" || mood.skyline === "quarry" ? "sand" : "asphalt";
+  const kind = mood.snow > 0 ? "snow" : mood.skyline === "desert" || mood.skyline === "quarry" ? "sand" : mood.skyline === "forest" ? "grass" : "asphalt";
   const y = -0.45;
-  for (const s of [-1, 1]) {
+  const sea = mood.skyline === "coast";
+  if (sea) b.box("paint", cx, -7, cz, 900, 0.2, 900, 0x0d4a63);
+  else for (const s of [-1, 1]) {
     b.box(kind, cx, y, cz + s * (hz + 172), hx * 2 + 680, 0.2, 340);
     b.box(kind, cx + s * (hx + 172), y, cz, 340, 0.2, hz * 2 + 4);
   }
@@ -163,6 +165,97 @@ export function skyline(b: Build, world: World, mood: Mood) {
         for (let k = -1.6; k < 2; k += 1.06) b.ball("glow", x + k, 17.4, z - 0.3, 0.38, 0.38, 0.16, [13, 11, 8]);
       }
       break;
+    case "coast": {
+      // The rock the fort stands on, surf round its foot.
+      ring(64, 8.5, 3, (x, z, r, a, i) => {
+        b.box("rock", x, -5.6 + r * 1.8, z, 8 + r * 4, 7, 8 + r * 4, undefined, a + r, (r - 0.5) * 0.3, (hash(i, 8) - 0.5) * 0.3);
+        for (let k = 0; k < 7; k++) {
+          const t = a + (hash(i, k, 3) - 0.5) * 0.16;
+          const out = 5 + hash(i, k, 4) * 7;
+          b.box("paint", x + Math.sin(a) * out + Math.cos(a) * (k - 3) * 1.6, -6.88, z + Math.cos(a) * out - Math.sin(a) * (k - 3) * 1.6, 2.4 + hash(i, k, 5) * 3, 0.06, 0.5 + hash(i, k, 6) * 0.7, 0x9fc3cd, t);
+        }
+      });
+      ring(26, 12, 26, (x, z, r, a, i) => {
+        if (i % 3) return;
+        b.box("rock", x, -6.4 + r, z, 5 + r * 5, 4 + r * 4, 5 + r * 4, undefined, a * 3, r * 0.3, 0.2);
+      });
+      // Whitecaps.
+      for (let i = 0; i < 260; i++) {
+        const a = hash(i, 1) * Math.PI * 2;
+        const d = 60 + hash(i, 2) * 260;
+        b.box("paint", cx + Math.sin(a) * d, -6.87, cz + Math.cos(a) * d, 2 + hash(i, 3) * 6, 0.05, 0.35, 0x8fb7c4, 0.5 + hash(i, 4) * 0.3);
+      }
+      // Headlands across the bay.
+      for (const [x, z, r, h] of [[cx - 210, cz + 190, 90, 34], [cx - 120, cz + 245, 110, 48], [cx + 20, cz + 275, 90, 30], [cx + 230, cz - 170, 100, 40], [cx + 150, cz - 250, 120, 30]] as const) {
+        b.ball("paint", x, -12, z, r, h, r * 0.7, 0x5d7466);
+        b.ball("paint", x + r * 0.5, -12, z + 12, r * 0.7, h * 0.7, r * 0.6, 0x6a7f6c);
+      }
+      // Lighthouse on its own rock.
+      const lx = minX - 46;
+      const lz = maxZ + 52;
+      b.box("rock", lx, -4, lz, 17, 9, 15, undefined, 0.5, 0.1, 0.08);
+      b.box("rock", lx + 7, -6, lz - 5, 14, 6, 12, undefined, 1.2, -0.1, 0.1);
+      const tower = [0xe9e4d6, 0xa83a28];
+      for (let k = 0; k < 6; k++) b.cyl("paint", [lx, k * 4, lz], [lx, k * 4 + 4, lz], 3.4 - k * 0.24, tower[k % 2]!, 3.4 - (k + 1) * 0.24, 24);
+      b.cyl("paint", [lx, 24, lz], [lx, 24.5, lz], 2.9, 0x2a2f33, 2.9, 24);
+      b.cyl("glow", [lx, 24.5, lz], [lx, 26.8, lz], 1.3, [2.2, 1.9, 1.2], 1.3, 16);
+      b.cyl("paint", [lx, 26.8, lz], [lx, 29, lz], 2, 0xa83a28, 0.1, 20);
+      // Ships of the line at anchor.
+      const ship = (x: number, z: number, k: number, turn: boolean) => {
+        const P = (a: number, y: number, s = 0): [number, number, number] => (turn ? [x + s * k, -7 + y * k, z + a * k] : [x + a * k, -7 + y * k, z + s * k]);
+        const bx = (a: number, y: number, l: number, h: number, w: number, c: number) => {
+          const p = P(a, y);
+          b.box("paint", p[0], p[1], p[2], (turn ? w : l) * k, h * k, (turn ? l : w) * k, c);
+        };
+        bx(0, 1.6, 34, 4, 8, 0x2a1e16);
+        bx(0, 3, 34.2, 1, 8.2, 0xb78f45);
+        bx(-14, 5, 8, 3.4, 7.4, 0x38291d);
+        bx(14.5, 4.4, 6, 2.2, 6.4, 0x38291d);
+        b.cyl("paint", P(17, 4.6), P(27, 8.6), 0.34 * k, 0x3a2a1c, 0.16 * k, 8);
+        for (const [a, h] of [[-10, 22], [1, 27], [11, 23]] as const) {
+          b.cyl("paint", P(a, 3), P(a, h), 0.4 * k, 0x3a2a1c, 0.18 * k, 8);
+          for (const [y, w, t] of [[8.5, 14, 5.6], [15, 11, 4.6], [20, 7.6, 2.8]] as const) {
+            if (y + t / 2 > h) continue;
+            b.cyl("paint", P(a, y + t / 2, -w / 2), P(a, y + t / 2, w / 2), 0.15 * k, 0x3a2a1c, 0.15 * k, 6);
+            // Canvas in three cloths, the middle one bellied out.
+            for (const s of [-1, 0, 1]) {
+              const c = P(a + (s ? 0.35 : 0.75), y, (s * w) / 3);
+              b.box("paint", c[0], c[1], c[2], (turn ? w / 2.9 : 0.16) * k, t * (s ? 0.94 : 1) * k, (turn ? 0.16 : w / 2.9) * k, 0xe6dfcc, s * (turn ? -0.22 : 0.22) * (turn ? -1 : 1));
+            }
+          }
+        }
+      };
+      ship(cx + 34, maxZ + 74, 1, false);
+      ship(cx - 30, maxZ + 128, 0.9, false);
+      ship(maxX + 96, cz + 22, 0.95, true);
+      ship(cx - 20, minZ - 100, 1, false);
+      break;
+    }
+    case "forest": {
+      ring(70, 3, 9, (x, z, r) => fir(x, z, 12 + r * 9));
+      ring(96, 13, 24, (x, z, r) => fir(x, z, 15 + r * 12));
+      ring(110, 40, 34, (x, z, r) => fir(x, z, 17 + r * 14));
+      ring(18, 110, 30, (x, z, r) => hill(x, z, 52 + r * 20, 34 + r * 26, 0x2f463c));
+      ring(14, 170, 20, (x, z, r) => b.cyl("paint", [x, -4, z], [x + r * 8, 54 + r * 34, z], 62 + r * 20, 0x5b6f72, 2, 7));
+      // Sawdust burner: an iron cone with a fire in it.
+      const ux = cx - hx * 0.25;
+      const uz = maxZ + 13;
+      b.cyl("paint", [ux, 0, uz], [ux, 15, uz], 6.2, 0x5c3a28, 2.5, 22);
+      b.ball("paint", ux, 15, uz, 2.55, 2, 2.55, 0x3b3f42);
+      for (let k = 0; k < 4; k++) b.cyl("paint", [ux, 2.5 + k * 3.4, uz], [ux, 2.7 + k * 3.4, uz], 5.7 - k * 0.84, 0x2b2320, 5.65 - k * 0.84, 22);
+      b.ball("glow", ux, 16.6, uz, 1.3, 0.5, 1.3, [4, 1.5, 0.4]);
+      // Water tower over the boiler house side.
+      const wx = cx + hx * 0.3;
+      const wz = minZ - 9;
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.cyl("paint", [wx + sx * 2.6, 0, wz + sz * 2.6], [wx + sx * 2, 10, wz + sz * 2], 0.2, 0x3b2c1f, 0.18, 7);
+      b.cyl("paint", [wx, 10, wz], [wx, 15, wz], 3.3, 0x6a5138, 3.1, 22);
+      for (const y of [10.5, 12.4, 14.3]) b.cyl("paint", [wx, y, wz], [wx, y + 0.14, wz], 3.34, 0x23282b, 3.34, 22);
+      b.cyl("paint", [wx, 15, wz], [wx, 17.4, wz], 3.7, 0x39403f, 0.1, 22);
+      chimney(cx + hx * 0.62, maxZ + 12, 24, 1.1);
+      // Spar pole and boom for loading.
+      gantry(maxX + 20, cz + 4, 17, true, 0x57452f);
+      break;
+    }
     case "desert":
       ring(30, 3.5, 15, (x, z, r, _a, i) => {
         const h = 7 + hash(i, 5) * 7;

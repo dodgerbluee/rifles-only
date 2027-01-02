@@ -31,7 +31,7 @@ export type BuildingSpec = {
   stairs?: DoorWall;
   /** Holes punched in the roof (and top deck when open). */
   holes?: XzRect[];
-  mat?: "brick" | "plaster" | "wood" | "metal";
+  mat?: "brick" | "plaster" | "wood" | "metal" | "lime";
 };
 
 export type XzRect = { x: number; z: number; w: number; d: number };
@@ -45,7 +45,12 @@ export type SlabSpec = {
   y: number;
   /** World-space cuts punched out of this deck. */
   holes?: XzRect[];
+  /** How far down it goes. Omitted = a thin deck; as much as `y` = solid ground. */
+  h?: number;
+  mat?: Surface;
 };
+
+export type Surface = "brick" | "plaster" | "wood" | "metal" | "lime" | "cobble" | "dirt" | "grass" | "asphalt";
 
 /** Thin interior wall. Thickness is usually kit T. Height follows storeys like a building. */
 export type PartitionSpec = {
@@ -56,6 +61,7 @@ export type PartitionSpec = {
   y?: number;
   h?: number;
   floors?: number;
+  mat?: Surface;
 };
 
 /** Ground slope. Walk height goes from `y0` at the low end to `y0+rise` at `dir`. */
@@ -66,6 +72,7 @@ export type RampSpec = {
   d: number;
   y0?: number;
   rise?: number;
+  mat?: Surface;
   dir: DoorWall;
 };
 
@@ -76,7 +83,7 @@ export const RAMP_RISE_MAX = 12;
 export const RAMP_Y_MIN = -8;
 export const RAMP_Y_MAX = 12;
 
-export type CoverKind = "crate" | "jumpCrate" | "fullCrate" | "low" | "high" | "truck";
+export type CoverKind = "crate" | "jumpCrate" | "fullCrate" | "low" | "high" | "truck" | "logs" | "cannon";
 
 export type CoverSpec = {
   x: number;
@@ -84,6 +91,8 @@ export type CoverSpec = {
   kind: CoverKind;
   /** Walk height the box sits on. Omitted = lot (0). */
   y?: number;
+  /** Quarter turn: swaps width and depth. */
+  turn?: boolean;
 };
 
 /**
@@ -98,6 +107,8 @@ export const COVER_SIZE: Record<CoverKind, [number, number, number]> = {
   low: [2.4, 0.9, 0.7],
   high: [0.7, 2.1, 2.6],
   truck: [5.2, 1.4, 2.1],
+  logs: [5.2, 1.98, 2.2], // felled trunks, stacked over head height
+  cannon: [3, 1.15, 1.3], // crouch behind it, shoot over it
 };
 
 /** Cover tops are standable. High is a wall you can still land on if you get up there. */
@@ -108,6 +119,8 @@ export const COVER_WALK: Record<CoverKind, boolean> = {
   low: true,
   high: true,
   truck: true,
+  logs: true,
+  cannon: true,
 };
 
 export type ClimbDir = "+x" | "-x" | "+z" | "-z";
@@ -156,6 +169,13 @@ export type LayoutSpec = {
   theme: ThemeId;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   wallH?: number;
+  /** Ground and outer wall, where the theme's own will not do. */
+  ground?: Surface;
+  rim?: Surface;
+  /** Close the wall above doorways instead of cutting it to the ceiling. */
+  lintels?: boolean;
+  /** Hanging lights, for rooms a lamp post does not fit in. */
+  lights?: [number, number, number][];
   buildings?: BuildingSpec[];
   slabs?: SlabSpec[];
   partitions?: PartitionSpec[];
@@ -263,6 +283,8 @@ export const STOREY_MAX = 10;
 export const WALK_Y_EPS = 0.08;
 /** Walk-deck thickness. Top is `y`, mesh sits `DECK_H` below. */
 export const DECK_H = 0.16;
+/** Underside of a doorway's lintel. */
+const DOOR_HEAD = 2.35;
 const WIN_SILL = 1.05;
 const WIN_HEAD = 2.35;
 
@@ -372,7 +394,7 @@ export function resolveWalkDecks(
       }
       pieces = pieces.flatMap((p) => subtractRect(p, shell));
     }
-    for (const p of pieces) out.push({ x: p.x, z: p.z, w: p.w, d: p.d, y: deck.y });
+    for (const p of pieces) out.push({ x: p.x, z: p.z, w: p.w, d: p.d, y: deck.y, ...(deck.h ? { h: deck.h } : {}), ...(deck.mat ? { mat: deck.mat } : {}) });
   }
   return out;
 }
@@ -509,6 +531,7 @@ function buildStorey(
   floor: number,
   stairWall?: DoorWall,
   priors: BuildingSpec[] = [],
+  lintels = false,
 ) {
   const x0 = b.x - b.w / 2;
   const x1 = b.x + b.w / 2;
@@ -529,26 +552,33 @@ function buildStorey(
         : (y: number, hh: number, gaps: { c: number; w: number }[]) =>
             wallAlongZ(kit, wall === "e" ? x1 : x0, z0, z1, y, hh, mat, gaps);
     wallBands(along, y0, h, doors, windows);
+    if (!lintels || h - DOOR_HEAD < 0.15) continue;
+    for (const g of doorGaps(b, wall, floor)) {
+      const [y, hh, a, e] = [y0 + DOOR_HEAD, h - DOOR_HEAD, g.c - g.w / 2, g.c + g.w / 2];
+      if (wall === "n" || wall === "s") wallAlongX(kit, wall === "n" ? z1 : z0, a, e, y, hh, mat, priorWallGaps(b, wall, priors, y0, h));
+      else wallAlongZ(kit, wall === "e" ? x1 : x0, a, e, y, hh, mat, priorWallGaps(b, wall, priors, y0, h));
+    }
   }
 }
 
 function coverMat(kit: Kit, kind: CoverKind, h: number) {
   if (kind === "low") return kit.mat("brick", 2, 0.6);
   if (kind === "high") return kit.mat("brick", 0.6, 2);
-  if (kind === "truck") return kit.mat("metal", 4, 1.4);
+  if (kind === "truck" || kind === "cannon") return kit.mat("metal", 4, 1.4);
   return kit.mat("wood", 1, h > 1.6 ? 2 : 1);
 }
 
 function coverAt(kit: Kit, c: CoverSpec) {
   const y0 = c.y ?? 0;
+  const [sx, sy, sz] = COVER_SIZE[c.kind];
+  const [w, d] = c.turn ? [sz, sx] : [sx, sz];
   if (c.kind === "truck") {
     kit.box(c.x, y0 + 0.7, c.z, 5.2, 1.4, 2.1, kit.mat("metal", 4, 1.4));
     kit.box(c.x - 1.6, y0 + 0.42, c.z, 0.7, 0.84, 0.7, kit.mat("metal", 0.6, 0.6));
     kit.box(c.x + 1.6, y0 + 0.42, c.z, 0.7, 0.84, 0.7, kit.mat("metal", 0.6, 0.6));
     return;
   }
-  const [sx, sy, sz] = COVER_SIZE[c.kind];
-  kit.box(c.x, y0 + sy / 2, c.z, sx, sy, sz, coverMat(kit, c.kind, sy), true, COVER_WALK[c.kind]);
+  kit.box(c.x, y0 + sy / 2, c.z, w, sy, d, coverMat(kit, c.kind, sy), true, COVER_WALK[c.kind]);
 }
 
 function addRamp(kit: Kit, r: RampSpec, mat: THREE.Material) {
@@ -574,15 +604,17 @@ function addRamp(kit: Kit, r: RampSpec, mat: THREE.Material) {
   ]);
   g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
   g.setIndex([
-    4, 5, 6, 4, 6, 7,
-    0, 2, 1, 0, 3, 2,
-    0, 1, 5, 0, 5, 4,
-    3, 7, 6, 3, 6, 2,
-    0, 4, 7, 0, 7, 3,
-    1, 2, 6, 1, 6, 5,
+    4, 6, 5, 4, 7, 6,
+    0, 1, 2, 0, 2, 3,
+    0, 5, 1, 0, 4, 5,
+    3, 6, 7, 3, 2, 6,
+    0, 7, 4, 0, 3, 7,
+    1, 6, 2, 1, 5, 6,
   ]);
-  g.computeVertexNormals();
-  const mesh = new THREE.Mesh(g, mat);
+  // Hard edges: shared corners would blend the slope into its sides.
+  const flat = g.toNonIndexed();
+  flat.computeVertexNormals();
+  const mesh = new THREE.Mesh(flat, mat);
   mesh.position.set(r.x, 0, r.z);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
@@ -676,11 +708,18 @@ export function compileLayout(scene: THREE.Scene, spec: LayoutSpec, opts?: { cla
   scene.add(sun);
 
   const lot: XzRect = { x: cx, z: cz, w: gw + 6, d: gd + 6 };
-  const rim = kit.mat(theme.wall, 20, 6);
+  const rim = kit.mat(spec.rim ?? theme.wall, 20, 6);
   wallAlongX(kit, maxZ, minX, maxX, 0, H, rim, []);
   wallAlongX(kit, minZ, minX, maxX, 0, H, rim, []);
   wallAlongZ(kit, maxX, minZ, maxZ, 0, H, rim, []);
   wallAlongZ(kit, minX, minZ, maxZ, 0, H, rim, []);
+
+  // A wall low enough to see over still has to keep people in.
+  if (H < 5.5) {
+    for (const [x, z, w, d] of [[cx, maxZ, gw, T], [cx, minZ, gw, T], [maxX, cz, T, gd], [minX, cz, T, gd]] as const) {
+      kit.colliders.push({ min: new THREE.Vector3(x - w / 2, H, z - d / 2), max: new THREE.Vector3(x + w / 2, H + 8, z + d / 2), walk: false, shot: false });
+    }
+  }
 
   const buildings = spec.buildings ?? [];
   const walkDecks: WalkDeck[] = [];
@@ -692,11 +731,11 @@ export function compileLayout(scene: THREE.Scene, spec: LayoutSpec, opts?: { cla
     const y0 = buildingBase(b);
     const stairWall = floors > 1 ? b.stairs : undefined;
     if (floors === 1) {
-      buildStorey(kit, b, (b.h ?? H - 0.4) - 0.08, mat, y0, 0, undefined, priors);
+      buildStorey(kit, b, (b.h ?? H - 0.4) - 0.08, mat, y0, 0, undefined, priors, spec.lintels);
     } else {
       for (let f = 0; f < floors; f++) {
         const fy = y0 + f * STOREY;
-        buildStorey(kit, b, STOREY - 0.08, mat, fy, f, stairWall, priors);
+        buildStorey(kit, b, STOREY - 0.08, mat, fy, f, stairWall, priors, spec.lintels);
         if (f < floors - 1 && buildingHasDecks(b)) {
           walkDecks.push({
             x: b.x,
@@ -732,21 +771,22 @@ export function compileLayout(scene: THREE.Scene, spec: LayoutSpec, opts?: { cla
     ...(spec.ramps ?? []).filter((r) => rampLow(r) < 0.2).map((r) => ({ x: r.x, z: r.z, w: r.w, d: r.d })),
   ];
   for (const p of punchRects(lot, groundHoles)) {
-    const gmat = kit.mat(theme.ground, p.w / 2, p.d / 2);
+    const gmat = kit.mat(spec.ground ?? theme.ground, p.w / 2, p.d / 2);
     gmat.polygonOffset = true;
     gmat.polygonOffsetFactor = 1;
     gmat.polygonOffsetUnits = 1;
     kit.box(p.x, -0.06, p.z, p.w, 0.12, p.d, gmat, true, true);
   }
-  for (const r of spec.ramps ?? []) addRamp(kit, r, kit.mat(theme.ground, r.w / 2, r.d / 2));
+  for (const r of spec.ramps ?? []) addRamp(kit, r, kit.mat(r.mat ?? spec.ground ?? theme.ground, r.w / 2, r.d / 2));
   for (const p of resolved) {
-    kit.box(p.x, p.y - DECK_H / 2, p.z, p.w, DECK_H, p.d, kit.mat("wood", p.w / 2, p.d / 2), true, true);
+    const h = p.h ?? DECK_H;
+    kit.box(p.x, p.y - h / 2, p.z, p.w, h, p.d, kit.mat(p.mat ?? "wood", p.w / 2, p.d / 2), true, true);
   }
 
   for (const p of spec.partitions ?? []) {
     const h = partitionHeight(p);
     const y0 = p.y ?? 0;
-    kit.box(p.x, y0 + h / 2, p.z, p.w, h, p.d, kit.mat(theme.wall, Math.max(p.w, p.d) / 2, h / 2));
+    kit.box(p.x, y0 + h / 2, p.z, p.w, h, p.d, kit.mat(p.mat ?? theme.wall, Math.max(p.w, p.d) / 2, h / 2));
   }
 
   for (const c of spec.cover ?? []) coverAt(kit, c);
@@ -777,6 +817,11 @@ export function compileLayout(scene: THREE.Scene, spec: LayoutSpec, opts?: { cla
   } else {
     for (const [x, z] of spec.lamps ?? spec.sites.map((s) => [s.x, s.z] as [number, number])) kit.lamp(x, z);
     for (const [x, z] of spec.trees ?? []) kit.tree(x, z);
+    for (const [x, z, y] of spec.lights ?? []) {
+      const light = new THREE.PointLight(0xffd09a, 10, 11, 1.6);
+      light.position.set(x, y, z);
+      kit.root.add(light);
+    }
   }
 
   const plantSpawns = spec.plantSpawns.map(([x, z, y]) => kit.v(x, z, y));
