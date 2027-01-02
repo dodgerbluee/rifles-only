@@ -53,21 +53,6 @@ const crosshairEl = need("#crosshair");
 
 export const RESPAWN_DELAY = 4.2;
 
-export function placeName(x: number, z: number, y = 0) {
-  if (x > -18.2 && x < 0.4 && z > 12 && z < 25.2 && y > 2.4) return "Ice";
-  if (x > -18.2 && x < 0.4 && z > 12 && z < 25.2) return "Ice floor";
-  if (x > 2 && x < 18 && z < -10 && z > -22) return "Slip";
-  if (x > 16 && x < 27.6 && z > 6.4 && z < 18.2 && y > 2.4) return "Shed 2F";
-  if (x > 16 && x < 27.6 && z > 6.4 && z < 18.2) return "Shed";
-  if (x > -26.2 && x < -15.8 && z > -9.2 && z < 1.2) return "Nets";
-  if (x < -32) return "Ember dock";
-  if (x > 32) return "Stone dock";
-  if (z < -6) return "Quay";
-  if (z > 16) return "Factory";
-  if (Math.abs(x) < 10 && z > 2 && z < 14) return "Yard";
-  return "Wharf";
-}
-
 export function healthStatus(hp: number, alive: boolean) {
   if (!alive || hp <= 0) return "Down";
   if (hp <= 34) return "Critical";
@@ -297,7 +282,7 @@ export function updateHud(opts: {
   flag(document.body, "crit", low);
   text(stanceEl, opts.stance);
   flag(stanceEl, "idle", opts.stance === "Stand" || !alive);
-  text(locEl, opts.world.placeName?.(opts.x, opts.z, opts.y) ?? placeName(opts.x, opts.z, opts.y));
+  text(locEl, opts.world.placeName?.(opts.x, opts.z, opts.y) ?? opts.world.title ?? "");
   if (opts.lastDamage !== shownDamage) {
     shownDamage = opts.lastDamage;
     if (shownDamage.startsWith("−")) {

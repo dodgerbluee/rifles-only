@@ -22,7 +22,6 @@ import {
   hidePodium,
   holdScoreboard,
   paintNetMeter,
-  placeName,
   renderScoreboard,
   setCook,
   setRoundResult,
@@ -337,7 +336,7 @@ let pickedGuns: SecondaryId[] = [];
 let pauseOpenedAt = 0;
 
 function calloutAt(x: number, z: number, y = 0) {
-  return world.placeName?.(x, z, y) ?? placeName(x, z, y);
+  return world.placeName?.(x, z, y) ?? world.title ?? "";
 }
 const studioGhost = new THREE.Mesh(
   new THREE.BoxGeometry(1, 1, 1),

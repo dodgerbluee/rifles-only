@@ -11,7 +11,8 @@ import { buildMap, MAPS, type MapId } from "../src/maps/index.ts";
 import { groundHeight, inSite, walkMove, type World } from "../src/world.ts";
 
 // Plans differ every round, so pin the dice. SEED=n tries another set, MAP=cut one map.
-let dice = Number(process.env.SEED ?? 1) * 7919;
+const SEED = Number(process.env.SEED ?? 1) * 7919;
+let dice = SEED;
 Math.random = () => {
   dice = (dice + 0x6d2b79f5) | 0;
   let t = Math.imul(dice ^ (dice >>> 15), 1 | dice);
@@ -55,7 +56,9 @@ function onTheJob(b: Bot, world: World, wire: { x: number; y: number; z: number 
   return Math.hypot(b.x - goal.x, b.z - goal.z) < 1.35 && Math.abs(b.y - goal.y) < 1.7;
 }
 
-function runMap(id: MapId) {
+/** Every map starts from its own dice, so redrawing one does not reshuffle the rest. */
+function runMap(id: MapId, from = SEED) {
+  dice = from;
   const scene = new THREE.Scene();
   const world = buildMap(scene, id);
   const match = createMatch({ claimLocal: false, freezeTime: 0 });
@@ -111,6 +114,9 @@ function runMap(id: MapId) {
 }
 
 for (const m of MAPS) if (!process.env.MAP || process.env.MAP === m.id) runMap(m.id);
+
+// A round where a bot's way upstairs leads right under its own post. It used to turn back there for ever.
+if (!process.env.MAP) runMap("dust2", -1567270421);
 
 if (failed) {
   console.error(`\n${failed} case(s) failed`);
