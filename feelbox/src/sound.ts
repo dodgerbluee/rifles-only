@@ -175,6 +175,120 @@ export function explosion(c: AudioContext, x: number, z: number, big: boolean) {
   for (let i = 0; i < 9; i++) burst(p.at + 0.3 + Math.random() * 1.1, 0.05, 0.13, "bandpass", 1200 + Math.random() * 2500, 700, p.out, 2);
 }
 
+/** A struck bit of metal: a few partials that die at their own rates. */
+function ping(at: number, hz: number, dur: number, gain: number, out: AudioNode) {
+  const c = ctx!;
+  for (const [k, g, d] of [[1, 1, 1], [2.76, 0.45, 0.55], [5.4, 0.2, 0.3]] as const) {
+    const o = c.createOscillator();
+    const a = c.createGain();
+    o.frequency.value = hz * k;
+    a.gain.setValueAtTime(0.0001, at);
+    a.gain.exponentialRampToValueAtTime(gain * g, at + 0.002);
+    a.gain.exponentialRampToValueAtTime(0.0001, at + dur * d);
+    o.connect(a).connect(out);
+    o.start(at);
+    o.stop(at + dur * d + 0.02);
+  }
+}
+
+/** A small hard click: a pawl, a latch, a contact. */
+function click(at: number, hz: number, gain: number, out: AudioNode) {
+  burst(at, 0.014, gain * 2.6, "bandpass", hz, hz * 0.8, out, 1.6);
+  burst(at, 0.035, gain * 1.6, "bandpass", hz * 0.42, hz * 0.3, out, 3);
+}
+
+/** The Wire's case goes down and its lid comes open. */
+export function wireSetDown(c: AudioContext, x: number, z: number) {
+  boot(c);
+  const { out, at } = placed(x, z, 9);
+  burst(at, 0.16, 1.1, "lowpass", 620, 120, out);
+  thump(at, 0.12, 0.9, 105, 52, out);
+  click(at + 0.17, 2300, 0.5, out);
+  click(at + 0.24, 2900, 0.55, out);
+  burst(at + 0.27, 0.12, 0.12, "bandpass", 1500, 2400, out, 2);
+}
+
+/** One pull of the winding key. It tightens as `done` goes from 0 to 1. */
+export function wireWind(c: AudioContext, x: number, z: number, done: number) {
+  boot(c);
+  const { out, at } = placed(x, z, 9);
+  const hz = 1500 + 1100 * done;
+  for (let i = 0; i < 4; i++) click(at + i * (0.05 - 0.012 * done) + Math.random() * 0.004, hz * (1 + i * 0.03), 0.3 + 0.08 * i, out);
+  // The spring takes the strain.
+  burst(at, 0.2, 0.07 + 0.06 * done, "bandpass", 300 + 260 * done, 380 + 340 * done, out, 6);
+}
+
+/** The switch goes over, a relay answers, and the coil comes up to a hum. */
+export function wireArmed(c: AudioContext, x: number, z: number) {
+  boot(c);
+  const { out, at } = placed(x, z, 26);
+  click(at, 1700, 0.9, out);
+  thump(at, 0.2, 0.8, 130, 44, out);
+  burst(at, 0.1, 0.5, "lowpass", 1500, 200, out);
+  click(at + 0.16, 3100, 0.5, out);
+  for (const [hz, g] of [[55, 0.34], [110.4, 0.2], [165.3, 0.09], [221, 0.05]] as const) {
+    const o = c.createOscillator();
+    const a = c.createGain();
+    o.frequency.setValueAtTime(hz * 0.72, at + 0.16);
+    o.frequency.exponentialRampToValueAtTime(hz, at + 0.75);
+    a.gain.setValueAtTime(0.0001, at + 0.16);
+    a.gain.exponentialRampToValueAtTime(g, at + 0.6);
+    a.gain.exponentialRampToValueAtTime(0.0001, at + 1.9);
+    o.connect(a).connect(out);
+    o.start(at + 0.16);
+    o.stop(at + 1.95);
+  }
+}
+
+/** Cutters out, and the cover prised off. */
+export function wireOpen(c: AudioContext, x: number, z: number) {
+  boot(c);
+  const { out, at } = placed(x, z, 9);
+  burst(at, 0.13, 0.5, "bandpass", 1900, 3100, out, 2.5);
+  click(at + 0.12, 2100, 0.5, out);
+  ping(at + 0.12, 1240, 0.18, 0.05, out);
+}
+
+/** The jaws bite: a squeeze, then one strand gives. Every strand is a little higher than the last. */
+export function wireSnip(c: AudioContext, x: number, z: number, done: number) {
+  boot(c);
+  const { out, at } = placed(x, z, 9);
+  burst(at, 0.05, 0.1, "bandpass", 900, 1500, out, 3);
+  burst(at + 0.055, 0.014, 0.6, "highpass", 3600, 2600, out);
+  click(at + 0.057, 2500, 0.4, out);
+  ping(at + 0.058, 1650 + 800 * done + Math.random() * 60, 0.13, 0.06, out);
+}
+
+/** The last strand goes and the hum runs down. */
+export function wireDead(c: AudioContext, x: number, z: number) {
+  boot(c);
+  const { out, at } = placed(x, z, 26);
+  burst(at, 0.02, 1, "highpass", 3200, 2000, out);
+  click(at + 0.004, 2100, 0.9, out);
+  ping(at + 0.006, 1320, 0.5, 0.12, out);
+  for (const [hz, g] of [[110, 0.3], [165, 0.12]] as const) {
+    const o = c.createOscillator();
+    const a = c.createGain();
+    o.frequency.setValueAtTime(hz, at);
+    o.frequency.exponentialRampToValueAtTime(hz * 0.3, at + 0.9);
+    a.gain.setValueAtTime(g, at);
+    a.gain.exponentialRampToValueAtTime(0.0001, at + 0.95);
+    o.connect(a).connect(out);
+    o.start(at);
+    o.stop(at + 1);
+  }
+}
+
+/** Clockwork in the case. The last ten seconds strike a bell as well. */
+export function wireTick(c: AudioContext, x: number, z: number, left: number) {
+  boot(c);
+  const { out, at } = placed(x, z, 24);
+  const tock = left % 2 === 1;
+  click(at, tock ? 1500 : 2050, 1.3, out);
+  thump(at, 0.06, 0.9, tock ? 190 : 240, 120, out);
+  if (left <= 10) ping(at, 880, 0.32, 0.24 + 0.02 * (10 - left), out);
+}
+
 /** Wind, or rain, under everything. */
 export function weatherBed(c: AudioContext, place: Place) {
   boot(c);

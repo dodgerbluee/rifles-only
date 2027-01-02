@@ -9,7 +9,7 @@ import { drawStage, frontSlice, fx, initStage, lens, setPlumes, setQuality, tick
 import { finishMap } from "./maps/finish";
 import { Showreel } from "./showreel";
 import "./reel.css";
-import { stopBed, boltWork, explosion, farShot, ownShot, setListener, setMix, snapPast, strike, weatherBed } from "./sound";
+import { stopBed, boltWork, explosion, farShot, ownShot, setListener, setMix, snapPast, strike, weatherBed, wireArmed, wireDead, wireOpen, wireSetDown, wireSnip, wireTick, wireWind } from "./sound";
 import { tintArms } from "./hands";
 import { nadeGeometry, nadeMesh } from "./nades";
 import { collideXZ, groundHeight, inSite, rayShot, rayWorld, spawnYaw, walkMove } from "./world";
@@ -4388,7 +4388,7 @@ function slashSound() {
   n.stop(ctx.currentTime + 0.2);
 }
 
-function bang(freq: number, dur: number, gain = 0.07, track?: AudioScheduledSourceNode[]) {
+function bang(freq: number, dur: number, gain = 0.07) {
   if (!inMatch()) return;
   audio ??= new AudioContext();
   if (audio.state === "suspended") void audio.resume();
@@ -4411,59 +4411,11 @@ function bang(freq: number, dur: number, gain = 0.07, track?: AudioScheduledSour
   g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
   o.stop(ctx.currentTime + dur);
   n.stop(ctx.currentTime + dur);
-  if (track) track.push(o, n);
 }
 
 const holdSound = createHoldSound();
-const cutNodes: AudioScheduledSourceNode[] = [];
-let cutCueTimer = 0;
 let plantBannerUntil = 0;
 let lastBombSec = -1;
-
-function playPlantStart() {
-  bang(180, 0.14, 0.11);
-  window.setTimeout(() => bang(240, 0.2, 0.1), 90);
-}
-
-function playCutStart() {
-  bang(140, 0.12, 0.1, cutNodes);
-  cutCueTimer = window.setTimeout(() => bang(190, 0.16, 0.09, cutNodes), 80);
-}
-
-function playPlanted() {
-  bang(392, 0.16, 0.14);
-  window.setTimeout(() => bang(523, 0.18, 0.13), 120);
-  window.setTimeout(() => bang(659, 0.45, 0.16), 280);
-}
-
-function playHoldTick(cutting: boolean) {
-  bang(cutting ? 210 : 170, 0.08, cutting ? 0.09 : 0.08, cutting ? cutNodes : undefined);
-}
-
-function stopCutSound() {
-  if (cutCueTimer) {
-    window.clearTimeout(cutCueTimer);
-    cutCueTimer = 0;
-  }
-  for (const n of cutNodes) {
-    try {
-      n.stop();
-    } catch {
-      /* already ended */
-    }
-    try {
-      n.disconnect();
-    } catch {
-      /* already ended */
-    }
-  }
-  cutNodes.length = 0;
-}
-
-function playBombTick(sec: number) {
-  const low = sec <= 10;
-  bang(low ? 920 : 440, low ? 0.07 : 0.05, low ? 0.12 : 0.07);
-}
 
 function tryFire() {
   if (!alive || reloading > 0 || weapon !== "rifle" || bashT > 0 || isCow(playerId)) return;
@@ -5800,6 +5752,7 @@ function frame(now: number) {
 
   if (inMatch() && match.phase === "settle" && seenPhase !== "settle") {
     if (isClient && match.endText === "The Bomb ran out") playBlast(match.wire.x, match.wire.y, match.wire.z, true);
+    if (match.endText === "The Bomb was cut") wireDead(sound(), match.wire.x, match.wire.z);
     const you = slotById(match, playerId);
     const win = !!you && match.lastWinner === you.team;
     setRoundResult(win ? "Round Victory!" : "Round Loss!", win);
@@ -5811,7 +5764,7 @@ function frame(now: number) {
     reelPlayed = false;
   }
   if (inMatch() && match.phase === "planted" && seenPhase !== "planted") {
-    playPlanted();
+    wireArmed(sound(), match.wire.x, match.wire.z);
     const you = slotById(match, playerId);
     const win = !!you && you.team === plantingTeam(match);
     setRoundResult("Bomb planted", win);
@@ -5861,14 +5814,18 @@ function frame(now: number) {
     (cutNow.phase === "planted" && cutNow.wireMode === "planted" && botCutting) ||
     remoteCutting;
   tickHoldSound(holdSound, { holdingPlant, holdingCut, dt }, {
-    playCutStart,
-    playPlantStart,
-    playHoldTick,
-    stopCut: stopCutSound,
+    playCutStart: () => inMatch() && wireOpen(sound(), match.wire.x, match.wire.z),
+    playPlantStart: () => inMatch() && wireSetDown(sound(), match.wire.x, match.wire.z),
+    playHoldTick: (cutting) => {
+      if (!inMatch()) return;
+      const { x, z, plantHold, cutHold } = match.wire;
+      if (cutting) wireSnip(sound(), x, z, Math.min(1, cutHold / tuning.cut));
+      else wireWind(sound(), x, z, Math.min(1, plantHold / tuning.plant));
+    },
   });
   if (match.phase === "planted") {
     const sec = Math.max(0, Math.ceil(match.bombTime));
-    if (lastBombSec >= 0 && sec < lastBombSec) playBombTick(sec);
+    if (lastBombSec >= 0 && sec < lastBombSec && inMatch()) wireTick(sound(), match.wire.x, match.wire.z, sec);
     lastBombSec = sec;
   } else lastBombSec = -1;
   if (plantBannerUntil && time > plantBannerUntil) {

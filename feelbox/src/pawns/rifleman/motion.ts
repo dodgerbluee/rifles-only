@@ -230,7 +230,7 @@ const hipQ = q(), footQ = q(), inv = q(), tmpQ = q(), gripQ = q();
 /** Rifle carries: where the butt sits against an unturned chest, and where the muzzle points. */
 const AIM = { x: 0.112, y: 0.322, z: -0.075, yaw: 0.05, pitch: 0, roll: 0 };
 const LOW = { x: 0.158, y: 0.222, z: -0.105, yaw: 0.4, pitch: -0.5, roll: 0.05 };
-const PORT = { x: 0.215, y: -0.005, z: -0.14, yaw: 1.02, pitch: 0.52, roll: -0.12 };
+const PORT = { x: 0.2, y: 0.01, z: -0.15, yaw: 1.08, pitch: 0.44, roll: -0.12 };
 const PRONE = { x: 0.11, y: 0.25, z: -0.14, yaw: 0.03, pitch: 0.02, roll: 0 };
 
 const shoulder = [shoulderAt(1), shoulderAt(-1)];
@@ -256,15 +256,17 @@ function solve(root: THREE.Object3D, j: Joints, s: State) {
   // --- Gait. A foot is down for `duty` of the cycle, and slides back exactly as fast as
   // the ground does. The +X foot lands at gait = pi/2, the other half a cycle later.
   const cycle = cycleAt(s.stride);
-  const reach = mix(0.52, 0.86, ramp(s.stride, 0.8, 5)) * (1 - 0.18 * s.crouch);
+  const reach = mix(0.54, 0.74, ramp(s.stride, 0.8, 5)) * (1 - 0.14 * s.crouch);
+  // A runner lands nearly under the hips and drives off well behind them.
+  const trail = mix(0.02, 0.1, run);
   const duty = Math.min(0.62, reach / cycle);
   const mid = gait - Math.PI / 2 - Math.PI * duty;
   const swingArm = Math.sin(gait) * go;
 
   // --- Pelvis.
   const crouched = s.crouch * up;
-  const bob = Math.cos(mid * 2) * mix(0.013, -0.03, run) * go;
-  const hipY = mix(HIP_Y - 0.018 - 0.004 * go - 0.045 * run, 0.545, crouched) + bob + breath * 0.0025 * still - s.hurt * 0.03;
+  const bob = Math.cos(mid * 2) * mix(0.014, -0.034, run) * go;
+  const hipY = mix(HIP_Y - 0.018 - 0.004 * go - 0.03 * run, 0.545, crouched) + bob + breath * 0.0025 * still - s.hurt * 0.03;
   const slip = Math.cos(mid) * mix(0.022, 0.012, run) * go + idle * 0.012 * still;
   const bladed = mix(0.16, 0.34, s.aim) * (1 - run * 0.8) * up;
   const hipYaw = s.hips - bladed * 0.55 * (1 - Math.abs(s.hips)) + 0.13 * swingArm;
@@ -407,16 +409,22 @@ function solve(root: THREE.Object3D, j: Joints, s: State) {
     let along0: number, lift: number, heel: number;
     if (t < duty) {
       const k = t / duty;
-      along0 = reach * (0.5 - k);
-      const off = ramp(k, 0.62, 1);
-      heel = -off * mix(0.5, 0.85, run) + (1 - ramp(k, 0, 0.16)) * mix(0.2, 0.06, run);
-      lift = off * mix(0.05, 0.085, run);
+      along0 = reach * (0.5 - k) - trail;
+      const off = ramp(k, mix(0.58, 0.45, run), 1);
+      heel = -off * mix(0.55, 0.9, run) + (1 - ramp(k, 0, 0.18)) * mix(0.24, 0.04, run);
+      lift = off * mix(0.055, 0.1, run);
     } else {
       const k = (t - duty) / (1 - duty);
-      along0 = reach * (ease(k) - 0.5) + Math.sin(k * TAU) * -0.03;
-      const off = 1 - ramp(k, 0, 0.55);
-      heel = -off * mix(0.5, 0.95, run) + ramp(k, 0.7, 1) * mix(0.2, 0.06, run);
-      lift = off * mix(0.05, 0.085, run) + Math.pow(Math.sin(Math.PI * Math.pow(k, 0.8)), 1.3) * mix(0.07, 0.2, run);
+      // Leaves and meets the ground already moving with it, so the leg whips through instead of gliding.
+      const carry = (reach / duty) * (1 - duty) * mix(0.34, 0.2, run);
+      const k2 = k * k,
+        k3 = k2 * k;
+      along0 = reach * (3 * k2 - 2 * k3 - 0.5) - carry * (2 * k3 - 3 * k2 + k) - trail;
+      // Heel up behind, knee through, then reach for the ground.
+      const fold = Math.pow(Math.sin(Math.PI * Math.pow(k, mix(0.7, 0.72, run))), mix(1.3, 1.5, run));
+      const off = 1 - ramp(k, 0, mix(0.5, 0.35, run));
+      heel = -off * mix(0.55, 0.9, run) - fold * mix(0.12, 1.05, run) + ramp(k, 0.72, 1) * mix(0.24, 0.04, run);
+      lift = off * mix(0.055, 0.1, run) + fold * mix(0.085, 0.36, run);
     }
     const stepping = s.step;
     // At rest: support foot ahead, firing foot back and turned out.
