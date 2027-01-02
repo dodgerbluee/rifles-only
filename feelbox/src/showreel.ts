@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { botTargets, createBots, despawnBot, hurtBot, popHead, resetBots, updateBots, updateGore, type Bot } from "./bots";
 import { lens } from "./gfx/stage";
-import { buildPawn, stepWalkFromPos } from "./pawn";
+import { buildPawn } from "./pawn";
 import { createMatch, type Match } from "./match";
 import { smokeBlocksLos } from "./smoke";
 import { rayShot, type World } from "./world";
@@ -273,7 +273,6 @@ export class Showreel {
       b.yaw = k < 0.8 ? Math.atan2(-(x1 - x0), -(z1 - z0)) : Math.atan2(-(p.at[0] - b.x), -(p.at[1] - b.z));
     });
     updateBots(this.bots, dt, this.clock, world.colliders, world, this.match, [], false, () => {}, smokeBlocksLos, this.bots.map((b) => b.id), "normal");
-    this.extras.forEach((b, i) => b.hp > 0 && stepWalkFromPos(b.root, b.x, b.z, this.t < Showreel.SHOTS[i]! - 0.15));
     const eye = new THREE.Vector3(p.at[0], 1.62, p.at[1]);
     const foe = this.extras[this.t < first + 0.5 ? 0 : 1]!;
     const want = Math.atan2(-(foe.x - eye.x), -(foe.z - eye.z));

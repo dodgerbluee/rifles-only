@@ -1,23 +1,9 @@
 import * as THREE from "three";
 import { Forge, KIND, finish, mix, rounded, smoothstep, type Finish, type V3 } from "../../forge";
-import { SOLDIER_WRIST, soldierHands } from "../../hands";
+import { soldierHand } from "../../hands";
+import { ARM, BUTT, RIFLE_SCALE, shoulderAt } from "./bones";
 import type { Appearance } from "../../look";
 import { PALETTES, black, brass, felt, fleece, iron, leather, leatherDark, rubber, type Palette } from "./palette";
-
-/**
- * The rifle is modelled at 0.72 scale. `CARRY` puts a full-size one in the
- * right shoulder pocket with the muzzle converging on the line of sight.
- */
-export const RIFLE_SCALE = 1 / 0.72;
-export const CARRY = { x: 0.128, y: 0.314, z: -0.092, yaw: 0.115, pitch: 0.012 };
-const BUTT = 251;
-
-/** Rifle frame (mm at 0.72) to the torso frame (mm). */
-export function carried(p: V3): V3 {
-  const v = new THREE.Vector3(p[0], p[1], p[2] - BUTT).multiplyScalar(RIFLE_SCALE);
-  v.applyEuler(new THREE.Euler(CARRY.pitch, CARRY.yaw, 0, "YXZ"));
-  return [v.x + CARRY.x * 1000, v.y + CARRY.y * 1000, v.z + CARRY.z * 1000];
-}
 
 type Cut = { long: boolean; plate: boolean; vest: boolean; quilt: boolean; cloth: Finish; sleeve: Finish; wide: number };
 
@@ -293,10 +279,22 @@ function pack(f: Forge, c: Palette) {
   for (const x of [-84, 84]) f.torus(leather, [x, 203, 167], [1, 0, 0], 39, 4, 18, 6);
 }
 
-type Limb = { a: V3; b: V3; r0: number; r1: number; m: Finish; fold: number; seed: number; quilt?: boolean; end?: number };
+type Limb = {
+  a: V3;
+  b: V3;
+  r0: number;
+  r1: number;
+  m: Finish;
+  fold: number;
+  seed: number;
+  quilt?: boolean;
+  end?: number;
+  /** Muscle under the cloth, in mm: x and z added at each height 0..1 and angle (0 is the front). */
+  swell?: (t: number, a: number) => number;
+};
 
 /** Sleeve or trouser section with compression folds that never repeat exactly. */
-function limb(f: Forge, { a, b, r0, r1, m, fold, seed, quilt, end = 1 }: Limb, segs = 20, rows = 24) {
+function limb(f: Forge, { a, b, r0, r1, m, fold, seed, quilt, end = 1, swell }: Limb, segs = 20, rows = 24) {
   const dir = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
   const L = dir.length();
   const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
@@ -321,6 +319,7 @@ function limb(f: Forge, { a, b, r0, r1, m, fold, seed, quilt, end = 1 }: Limb, s
           push = (v - 0.6) * fold * crush * (0.4 + part);
           shade = 1 - 0.42 * (1 - smoothstep(v, 0, 0.42)) * crush * smoothstep(part, -0.1, 0.5);
         }
+        if (swell) push += swell(t, an);
         const l = Math.hypot(p.x, p.z) || 1;
         p.x += (p.x / l) * push;
         p.z += (p.z / l) * push;
@@ -331,55 +330,53 @@ function limb(f: Forge, { a, b, r0, r1, m, fold, seed, quilt, end = 1 }: Limb, s
   return { L, q };
 }
 
-/** Elbow for a two-bone arm, bent toward `pole`. */
-function bend(s: V3, w: V3, la: number, lb: number, pole: V3): V3 {
-  const S = new THREE.Vector3(...s),
-    W = new THREE.Vector3(...w);
-  const d = W.clone().sub(S);
-  const D = Math.min(d.length(), la + lb - 1);
-  d.normalize();
-  const k = (la * la - lb * lb + D * D) / (2 * D);
-  const h = Math.sqrt(Math.max(0, la * la - k * k));
-  const p = new THREE.Vector3(...pole);
-  p.addScaledVector(d, -p.dot(d)).normalize();
-  const e = S.addScaledVector(d, k).addScaledVector(p, h);
-  return [e.x, e.y, e.z];
-}
-
+/** Both sleeves, hanging in the skeleton's bind pose (torso frame, mm). */
 export function sleeves(look: Appearance, dye: number, accent: number, c: Palette = PALETTES.ember) {
   void dye;
   void accent;
   const f = new Forge(0.45);
-  const { sleeve, wide, quilt, vest } = cut(look, c);
-  const cuff = vest ? c.knit : c.coatDark;
-  for (const d of [1, -1]) {
-    // Soldiers face -Z, so the firing hand is on +X.
-    const right = d > 0;
-    const shoulder: V3 = [d * 196, 184, 2];
-    const wrist = carried(right ? SOLDIER_WRIST.right : [SOLDIER_WRIST.left[0], SOLDIER_WRIST.left[1], SOLDIER_WRIST.left[2] + 62]);
-    const elbow = bend(shoulder, wrist, right ? 262 : 312, right ? 238 : 296, right ? [0.8, -0.62, 0.1] : [-0.66, -0.75, 0]);
-    const w = wide * 0.5;
-    limb(f, { a: shoulder, b: elbow, r0: 74 + w, r1: 58 + w, m: sleeve, fold: vest ? 4 : 9, seed: right ? 1.3 : 4.1, quilt });
-    f.ball(sleeve, elbow, 57 + w, 10);
-    // Round the coat's shoulder into the sleeve head.
-    f.ball(sleeve, [d * 160, 192, 6], [88, 62 + w, 88 + w], 14, [0, 0, -d * 0.2]);
-    limb(f, { a: elbow, b: wrist, r0: 57 + w, r1: 42 + w * 0.6, m: sleeve, fold: vest ? 3 : 8, seed: right ? 2.7 : 0.4, quilt });
-    const along = new THREE.Vector3(wrist[0] - elbow[0], wrist[1] - elbow[1], wrist[2] - elbow[2]).normalize();
-    // Turned-back cuff.
-    f.turn(cuff, [wrist[0] - along.x * 58, wrist[1] - along.y * 58, wrist[2] - along.z * 58], [along.x, along.y, along.z], [[0, 40], [1, 52 + w * 0.6], [40, 51 + w * 0.6], [44, 46], [44, 26]], 20, 3);
-    // Armband: a hand's breadth of team cloth with a bright line through it.
-    const at = (t: number): V3 => [mix(shoulder[0], elbow[0], t), mix(shoulder[1], elbow[1], t), mix(shoulder[2], elbow[2], t)];
-    const dir: V3 = [elbow[0] - shoulder[0], elbow[1] - shoulder[1], elbow[2] - shoulder[2]];
-    const R = 77 + w + (quilt ? 2 : 0);
-    f.turn(c.dye, at(0.3), dir, [[-2, R - 8], [0, R], [74, R - 4.4], [76, R - 13]], 24, 1.6);
-    f.turn(c.glow, at(0.3), dir, [[28, R - 4], [28.4, R + 2.2], [44, R + 1.2], [44.4, R - 6]], 24, 0.4);
-  }
-  // Gloves, closed around the rifle. The support hand rides back by the sight.
-  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(CARRY.pitch, CARRY.yaw, 0, "YXZ"));
-  const s: V3 = [RIFLE_SCALE, RIFLE_SCALE, RIFLE_SCALE];
-  f.at([CARRY.x * 1000, CARRY.y * 1000, CARRY.z * 1000], q, () => f.at([0, 0, -BUTT], [0, 0, 0], () => soldierHands(f, 62, 7)), s);
+  for (const d of [1, -1]) sleeve(f, look, d, c);
   return f;
 }
+
+function sleeve(f: Forge, look: Appearance, d: number, c: Palette) {
+  const { sleeve: cloth, wide, quilt, vest } = cut(look, c);
+  const cuff = vest ? c.knit : c.coatDark;
+  const right = d > 0;
+  const mm = (v: THREE.Vector3): V3 => [v.x * 1000, v.y * 1000, v.z * 1000];
+  const shoulder = mm(shoulderAt(d)),
+    elbow = mm(ARM.elbow(d)),
+    wrist = mm(ARM.wrist(d));
+  const w = wide * 0.5;
+  limb(f, { a: shoulder, b: elbow, r0: 68 + w, r1: 54 + w, m: cloth, fold: vest ? 4 : 9, seed: right ? 1.3 : 4.1, quilt }, 22, 28);
+  f.ball(cloth, elbow, 53 + w, 12);
+  // Round the coat's shoulder into the sleeve head.
+  f.ball(cloth, [d * 162, 190, 4], [74, 56 + w, 74 + w], 16, [0, 0, -d * 0.34]);
+  limb(f, { a: elbow, b: wrist, r0: 54 + w, r1: 39 + w * 0.6, m: cloth, fold: vest ? 3 : 8, seed: right ? 2.7 : 0.4, quilt }, 22, 26);
+  const along = new THREE.Vector3(wrist[0] - elbow[0], wrist[1] - elbow[1], wrist[2] - elbow[2]).normalize();
+  // Turned-back cuff.
+  f.turn(cuff, [wrist[0] - along.x * 52, wrist[1] - along.y * 52, wrist[2] - along.z * 52], [along.x, along.y, along.z], [[0, 38], [1, 48 + w * 0.6], [40, 47 + w * 0.6], [44, 42], [44, 24]], 20, 3);
+  // Armband: a hand's breadth of team cloth with a bright line through it.
+  const at = (t: number): V3 => [mix(shoulder[0], elbow[0], t), mix(shoulder[1], elbow[1], t), mix(shoulder[2], elbow[2], t)];
+  const dir: V3 = [elbow[0] - shoulder[0], elbow[1] - shoulder[1], elbow[2] - shoulder[2]];
+  const R = 71 + w + (quilt ? 2 : 0);
+  f.turn(c.dye, at(0.34), dir, [[-2, R - 8], [0, R], [66, R - 4.4], [68, R - 13]], 24, 1.6);
+  f.turn(c.glow, at(0.34), dir, [[25, R - 4], [25.4, R + 2], [39, R + 1], [39.4, R - 6]], 24, 0.4);
+}
+
+/** A glove in the carried rifle's frame, moved back to where a soldier holds it. */
+export function glove(d: number) {
+  const f = new Forge(0.45);
+  const s: V3 = [RIFLE_SCALE, RIFLE_SCALE, RIFLE_SCALE];
+  const back = (d > 0 ? 0 : ARM.supportBack) - BUTT;
+  f.at([0, 0, back * RIFLE_SCALE], [0, 0, 0], () => soldierHand(f, d > 0 ? "right" : "left", 7), s);
+  return f;
+}
+
+const hump = (t: number, at: number, w: number) => Math.exp(-(((t - at) / w) ** 2));
+/** Seat behind, quadriceps in front. */
+const thigh = (t: number, a: number) => 15 * Math.max(0, -Math.cos(a)) * hump(t, 0.02, 0.2) + 9 * Math.max(0, Math.cos(a)) * hump(t, 0.42, 0.26);
+const calf = (t: number, a: number) => 14 * Math.max(0, -Math.cos(a)) * hump(t, 0.42, 0.27);
 
 export function leg(look: Appearance, d: number, lower: boolean, c: Palette = PALETTES.ember) {
   const f = new Forge(0.45);
@@ -390,7 +387,7 @@ export function leg(look: Appearance, d: number, lower: boolean, c: Palette = PA
   const cloth = armor ? { ...c.trouser, kind: KIND.canvas } : slim ? c.coatDark : c.trouser;
   const { long, cloth: coat } = cut(look, c);
   if (!lower) {
-    limb(f, { a: [0, 24, 0], b: [0, -438, 0], r0: slim ? 90 : 99, r1: slim ? 67 : 79, m: cloth, fold: slim ? 5 : 11, seed: d * 1.9 + 3 }, 22, 26);
+    limb(f, { a: [0, 24, 0], b: [0, -438, 0], r0: slim ? 86 : 94, r1: slim ? 62 : 71, m: cloth, fold: slim ? 5 : 11, seed: d * 1.9 + 3, swell: thigh }, 24, 30);
     if (look.pants === "cargo" || armor) {
       f.at([d * 88, -214, 4], [0, 0, d * 0.05], () => {
         f.box(cloth, [0, 0, 0], [34, 128, 118], 9);
@@ -418,7 +415,7 @@ export function leg(look: Appearance, d: number, lower: boolean, c: Palette = PA
     }
     return f;
   }
-  f.ball(cloth, [0, 0, 0], [74, 76, 78], 12);
+  f.ball(cloth, [0, 0, 0], slim ? [61, 66, 66] : [70, 74, 74], 12);
   if (socks) {
     f.tubeY(cloth, [[-92, 60, 62], [-86, 74, 76], [-40, 77, 80], [0, 72, 74]], 20, 8, (p, a) => {
       p.x *= 1 + 0.03 * Math.sin(a * 7);
@@ -438,7 +435,7 @@ export function leg(look: Appearance, d: number, lower: boolean, c: Palette = PA
     });
     limb(f, { a: [0, 6, 0], b: [0, -76, 0], r0: 76, r1: 70, m: cloth, fold: 8, seed: d }, 20, 10);
   } else {
-    limb(f, { a: [0, 0, 0], b: [0, -300, 4], r0: slim ? 69 : 81, r1: slim ? 58 : 72, m: cloth, fold: slim ? 5 : 12, seed: d * 2.3, end: 0.84 }, 22, 24);
+    limb(f, { a: [0, 0, 0], b: [0, -300, 4], r0: slim ? 62 : 72, r1: slim ? 54 : 70, m: cloth, fold: slim ? 5 : 12, seed: d * 2.3, end: 0.84, swell: calf }, 24, 28);
   }
   if (armor) {
     const steel = finish(0x5d6166, 0.44, 0.9, KIND.parkerised, 0.4);

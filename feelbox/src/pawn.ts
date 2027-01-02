@@ -17,6 +17,7 @@ import {
 } from "./look";
 import { makeWorldKar } from "./weapons";
 import { MESH_BUILDERS, type MeshId } from "./pawns/index";
+import { holdStance, holdStride, isRigged, movePawn, type Act, type Stance } from "./pawns/rifleman/motion";
 
 export { parseLook, packLook, resolveLook, lookFor, looksEqual, type Appearance } from "./look";
 export { MESH_IDS, MESH_STYLES, parseMeshId, type MeshId } from "./pawns/ids";
@@ -94,7 +95,23 @@ export function teamTrim(team: Team) {
   return team === "ember" ? 0xf0a030 : 0x7ec8ff;
 }
 
-export type Stance = "stand" | "crouch" | "prone" | "down";
+export type { Act, Stance } from "./pawns/rifleman/motion";
+export { flinchPawn, holdAim, kickPawn, settlePawn } from "./pawns/rifleman/motion";
+
+/**
+ * Move a live pawn one frame. Its root must already stand where it should be and face the
+ * right way. Figures without a full skeleton fall back to the plain walk and stances.
+ */
+export function animatePawn(root: THREE.Group, dt: number, act: Act) {
+  if (isRigged(root)) {
+    root.userData.stance = act.stance;
+    movePawn(root, dt, act);
+    return;
+  }
+  const { x, z } = root.position;
+  stepWalkFromPos(root, x, z, act.stance === "stand");
+  poseStance(root, act.stance);
+}
 
 export function skinFor(id?: number): PawnSkin {
   if (id == null) return "rifle";
@@ -178,6 +195,7 @@ export function stepWalk(root: THREE.Group, dist: number, moving: boolean) {
   let gait = Number(root.userData.gait) || 0;
   if (moving) gait += dist * GAIT_PER_DIST;
   root.userData.gait = gait;
+  if (isRigged(root)) return holdStride(root, moving);
   poseWalk(rig, gait, moving, root.userData.body instanceof THREE.Mesh ? root.userData.body : undefined);
 }
 
@@ -187,38 +205,17 @@ export function setPawnHeldVisible(root: THREE.Object3D, on: boolean) {
 }
 
 export function poseStance(root: THREE.Group, stance: Stance) {
-  const previous = root.userData.stance;
   root.userData.stance = stance;
+  if (isRigged(root)) {
+    root.rotation.order = "YXZ";
+    root.rotation.x = root.rotation.z = 0;
+    return holdStance(root, stance);
+  }
   const body = root.userData.body instanceof THREE.Mesh ? root.userData.body : undefined;
   const rest = typeof root.userData.bodyRestY === "number" ? root.userData.bodyRestY : BODY_REST_Y;
   const rig = root.userData.walk as WalkRig | null | undefined;
   root.rotation.order = "YXZ";
   const yaw = root.rotation.y;
-  if (root.userData.rifle?.userData.shouldered && rig && body) {
-    // The rifleman carries its entire upper body on the torso joint.
-    const flat = stance === "prone" || stance === "down";
-    const crouch = stance === "crouch";
-    root.rotation.set(flat ? -Math.PI / 2 : 0, yaw, 0);
-    body.position.z = flat ? .297 : 0;
-    const shoulders = root.userData.rifle.parent as THREE.Group;
-    shoulders.rotation.x = flat ? 1.85 : 0;
-    shoulders.position.z = flat ? .025 : -.05;
-    if (crouch || previous !== stance) body.position.y = rest - (crouch ? .34 : 0);
-    const skull = root.userData.head as THREE.Mesh;
-    skull.rotation.x = stance === "prone" ? 1.35 : 0;
-    skull.position.z = flat ? .058 : -.055;
-    for (const joint of [rig.lKnee, rig.rKnee]) {
-      const foot = joint.userData.foot as THREE.Mesh | undefined;
-      if (foot) foot.rotation.x = crouch ? .72 : 0;
-    }
-    rig.lHip.position.set(.092, .893 - (crouch ? .34 : 0), flat ? .18 : -.033);
-    rig.rHip.position.set(-.092, rig.lHip.position.y, flat ? .18 : .033);
-    if (flat || crouch || previous !== stance) {
-      rig.lHip.rotation.x = rig.rHip.rotation.x = crouch ? 1.16 : 0;
-      rig.lKnee.rotation.x = rig.rKnee.rotation.x = crouch ? -1.88 : 0;
-    }
-    return;
-  }
   if (stance === "down") {
     root.rotation.set(1.25, yaw, 0);
     return;
