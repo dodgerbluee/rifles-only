@@ -5,7 +5,7 @@ import { buildCove, COVE_SPEC } from "./cove";
 import { buildHarbor, HARBOR_SPEC } from "./harbor";
 import { buildParish, PARISH_SPEC } from "./parish";
 import { buildCut, CUT_SPEC } from "./cut";
-import { buildSiding, SIDING_SPEC } from "./siding";
+import { buildDday, DDAY_SPEC } from "./dday";
 import { buildDust2, DUST2_SPEC } from "./dust2";
 import { buildBastion, BASTION_SPEC } from "./bastion";
 import { buildSawmill, SAWMILL_SPEC } from "./sawmill";
@@ -20,15 +20,15 @@ export const MAPS: { id: MapId; title: string; blurb: string }[] = [
   { id: "harbor", title: "Harbor", blurb: "Industrial quay. Plant the Wire at A or B." },
   { id: "cove", title: "Depot", blurb: "Watchers hold the east lot. Planters walk in from A Yard." },
   { id: "parish", title: "Parish", blurb: "Norman streets. Plant the Wire at A or B." },
-  { id: "cut", title: "The Cut", blurb: "Limestone quarry at last light. Plant the Wire at A or B." },
-  { id: "siding", title: "Siding", blurb: "Winter warehouse row. Plant the Wire at A or B." },
+  { id: "cut", title: "The Cut", blurb: "Dunes and long sightlines. Plant the Wire at A or B." },
+  { id: "dday", title: "D-Day", blurb: "Off the boats and up the bluff. Plant the Wire at A or B." },
   { id: "dust2", title: "Dust2", blurb: "Sandstone lanes. Plant the Wire at A or B." },
   { id: "bastion", title: "Bastion", blurb: "Sea fort at noon. Plant the Wire at A or B." },
   { id: "sawmill", title: "Sawmill", blurb: "Forest mill in morning mist. Plant the Wire at A or B." },
 ];
 
 /** Rotation maps that can open in studio. Hand-built matches still use their builders. */
-export const LAYOUT_SPECS: LayoutSpec[] = [WHARF_SPEC, HARBOR_SPEC, COVE_SPEC, PARISH_SPEC, CUT_SPEC, SIDING_SPEC, DUST2_SPEC, BASTION_SPEC, SAWMILL_SPEC];
+export const LAYOUT_SPECS: LayoutSpec[] = [WHARF_SPEC, HARBOR_SPEC, COVE_SPEC, PARISH_SPEC, CUT_SPEC, DDAY_SPEC, DUST2_SPEC, BASTION_SPEC, SAWMILL_SPEC];
 
 export function specForMap(id: string): LayoutSpec | undefined {
   return LAYOUT_SPECS.find((s) => s.id === id);
@@ -45,7 +45,7 @@ function buildBase(scene: THREE.Scene, id: MapId): World {
   if (id === "cove") return buildCove(scene);
   if (id === "parish") return buildParish(scene);
   if (id === "cut") return buildCut(scene);
-  if (id === "siding") return buildSiding(scene);
+  if (id === "dday") return buildDday(scene);
   if (id === "dust2") return buildDust2(scene);
   if (id === "bastion") return buildBastion(scene);
   if (id === "sawmill") return buildSawmill(scene);
@@ -56,9 +56,8 @@ export { buildCove, COVE_SPEC } from "./cove";
 export { buildHarbor, HARBOR_SPEC } from "./harbor";
 export { buildParish, PARISH_SPEC } from "./parish";
 export { buildCut, CUT_SPEC } from "./cut";
-export { buildSiding } from "./siding";
 export { compileLayout, YARD_SPEC, asLayoutSpec, type LayoutSpec, type ClimbSpec } from "./layout";
-export { SIDING_SPEC } from "./siding";
+export { DDAY_SPEC, buildDday } from "./dday";
 export { DUST2_SPEC, buildDust2 } from "./dust2";
 export { BASTION_SPEC, buildBastion } from "./bastion";
 export { SAWMILL_SPEC, buildSawmill } from "./sawmill";

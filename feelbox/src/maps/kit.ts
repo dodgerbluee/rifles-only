@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { makeTextures, surf, type TexPack } from "../textures";
 import { addSiteMarker, addSiteOutline, type Aabb, type Site, type World } from "../world";
 
-export type MapId = "wharf" | "harbor" | "cove" | "parish" | "cut" | "siding" | "dust2" | "bastion" | "sawmill";
+export type MapId = "wharf" | "harbor" | "cove" | "parish" | "cut" | "dday" | "dust2" | "bastion" | "sawmill";
 
 export type BoxFn = (
   x: number,
@@ -30,8 +30,8 @@ export type Kit = {
   gold: THREE.MeshStandardMaterial;
   v: (x: number, z: number, y?: number) => THREE.Vector3;
   siteMarker: (pos: THREE.Vector3, letter: string) => void;
-  tree: (x: number, z: number, h?: number) => void;
-  lamp: (x: number, z: number, color?: number) => void;
+  tree: (x: number, z: number, h?: number, y?: number) => void;
+  lamp: (x: number, z: number, color?: number, y?: number) => void;
   pad: (x: number, y: number, z: number, sx?: number, sz?: number, opacity?: number) => void;
   climb: (
     x: number,
@@ -94,17 +94,17 @@ export function makeKit(scene: THREE.Scene): Kit {
 
   const siteMarker = (pos: THREE.Vector3, letter: string) => addSiteMarker(root, pos, letter);
 
-  const tree = (x: number, z: number, h = 4.2) => {
-    box(x, 0.7, z, 0.28, 1.4, 0.28, mat("wood", 0.4, 1.2), true, false, true);
+  const tree = (x: number, z: number, h = 4.2, y = 0) => {
+    box(x, y + 0.7, z, 0.28, 1.4, 0.28, mat("wood", 0.4, 1.2), true, false, true);
     const canopy = mat("leaf", 2, 2, 0.88, 0.02);
-    box(x, 1.6 + h * 0.28, z, 1.8, h * 0.45, 1.8, canopy, true, false, true);
-    box(x + 0.35, 2.1 + h * 0.22, z - 0.2, 1.3, h * 0.32, 1.3, canopy, false);
+    box(x, y + 1.6 + h * 0.28, z, 1.8, h * 0.45, 1.8, canopy, true, false, true);
+    box(x + 0.35, y + 2.1 + h * 0.22, z - 0.2, 1.3, h * 0.32, 1.3, canopy, false);
   };
 
-  const lamp = (x: number, z: number, color = 0xffd09a) => {
-    box(x, 1.6, z, 0.08, 3.2, 0.08, mat("metal", 0.2, 2), true, false, true);
+  const lamp = (x: number, z: number, color = 0xffd09a, y = 0) => {
+    box(x, y + 1.6, z, 0.08, 3.2, 0.08, mat("metal", 0.2, 2), true, false, true);
     const light = new THREE.PointLight(color, 10, 11, 1.6);
-    light.position.set(x, 3.3, z);
+    light.position.set(x, y + 3.3, z);
     root.add(light);
   };
 

@@ -23,8 +23,8 @@ export const SPINE = BODY_Y - HIP_Y - WAIST;
 
 export const shoulderAt = (d: number) => new THREE.Vector3(d * 0.192, 0.182, 0.004);
 
-const UPPER = 0.3;
-const FORE = 0.272;
+const UPPER = 0.274;
+const FORE = 0.238;
 const upperDir = (d: number) => new THREE.Vector3(d * 0.24, -0.96, -0.1).normalize();
 const foreDir = (d: number) => new THREE.Vector3(-d * 0.1, -0.84, -0.54).normalize();
 const elbow = (d: number) => shoulderAt(d).addScaledVector(upperDir(d), UPPER);
@@ -37,7 +37,7 @@ export const ARM = {
   elbow,
   wrist: (d: number) => elbow(d).addScaledVector(foreDir(d), FORE),
   /** The support hand rides this far (mm) behind where a player holds it. */
-  supportBack: 70,
+  supportBack: 128,
 };
 
 /** Where each wrist sits on the carried rifle. */

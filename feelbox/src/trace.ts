@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { fieldNormal, fieldRay, fieldY, type Field } from "./land";
 
 export type RampCol = { axis: "x" | "z"; y0: number; y1: number };
 
@@ -9,10 +10,13 @@ export type Aabb = {
   shot?: boolean;
   /** Walk top is a slope. y0 at min of `axis`, y1 at max. */
   ramp?: RampCol;
+  /** Rolling ground over the whole box. Solid all the way down. */
+  land?: Field;
 };
 
-/** Walk height of a ramp (or AABB top) at XZ. */
+/** Walk height of a ramp or rolling ground (or AABB top) at XZ. */
 export function aabbRampY(b: Aabb, x: number, z: number) {
+  if (b.land) return fieldY(b.land, x, z);
   const r = b.ramp;
   if (!r) return b.max.y;
   if (r.axis === "x") {
@@ -75,6 +79,27 @@ export function rayWorld(
   for (const b of colliders) {
     if (b.shot === false) continue;
     if (skipFloors && b.walk && !b.ramp && b.max.y - b.min.y < 0.35 && b.max.y < origin.y - 0.4) continue;
+    if (b.land) {
+      let from = 0.04;
+      let to = best;
+      for (const a of ["x", "y", "z"] as const) {
+        const inv = a === "x" ? invX : a === "y" ? invY : invZ;
+        const t1 = (b.min[a] - origin[a]) * inv;
+        const t2 = (b.max[a] - origin[a]) * inv;
+        from = Math.max(from, Math.min(t1, t2));
+        to = Math.min(to, Math.max(t1, t2) + (a === "y" ? 0.01 : 0));
+      }
+      if (from >= to) continue;
+      const t = fieldRay(b.land, origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, from, to);
+      if (t === null || t >= best) continue;
+      best = t;
+      hit = true;
+      px = origin.x + dir.x * t;
+      py = origin.y + dir.y * t;
+      pz = origin.z + dir.z * t;
+      [nx, ny, nz] = fieldNormal(b.land, px, pz);
+      continue;
+    }
     if (b.ramp) {
       const r = b.ramp;
       const span = r.axis === "x" ? b.max.x - b.min.x : b.max.z - b.min.z;

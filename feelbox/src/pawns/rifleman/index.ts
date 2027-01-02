@@ -75,7 +75,7 @@ export function buildRifleman(
     const upper = group(body),
       fore = group(body),
       hand = group(body);
-    hits.push(target(upper, new T.CapsuleGeometry(0.07, 0.2, 3, 8), -0.15));
+    hits.push(target(upper, new T.CapsuleGeometry(0.07, 0.174, 3, 8), -0.137));
     return { hip, knee, foot, upper, fore, hand };
   });
   const [left, right] = sides as [(typeof sides)[0], (typeof sides)[0]];

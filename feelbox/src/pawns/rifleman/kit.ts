@@ -348,18 +348,18 @@ function sleeve(f: Forge, look: Appearance, d: number, c: Palette) {
     elbow = mm(ARM.elbow(d)),
     wrist = mm(ARM.wrist(d));
   const w = wide * 0.5;
-  limb(f, { a: shoulder, b: elbow, r0: 68 + w, r1: 54 + w, m: cloth, fold: vest ? 4 : 9, seed: right ? 1.3 : 4.1, quilt }, 22, 28);
-  f.ball(cloth, elbow, 53 + w, 12);
+  limb(f, { a: shoulder, b: elbow, r0: 65 + w, r1: 50 + w, m: cloth, fold: vest ? 4 : 9, seed: right ? 1.3 : 4.1, quilt }, 22, 28);
+  f.ball(cloth, elbow, 49 + w, 12);
   // Round the coat's shoulder into the sleeve head.
   f.ball(cloth, [d * 162, 190, 4], [74, 56 + w, 74 + w], 16, [0, 0, -d * 0.34]);
-  limb(f, { a: elbow, b: wrist, r0: 54 + w, r1: 39 + w * 0.6, m: cloth, fold: vest ? 3 : 8, seed: right ? 2.7 : 0.4, quilt }, 22, 26);
+  limb(f, { a: elbow, b: wrist, r0: 50 + w, r1: 38 + w * 0.6, m: cloth, fold: vest ? 3 : 8, seed: right ? 2.7 : 0.4, quilt }, 22, 26);
   const along = new THREE.Vector3(wrist[0] - elbow[0], wrist[1] - elbow[1], wrist[2] - elbow[2]).normalize();
   // Turned-back cuff.
   f.turn(cuff, [wrist[0] - along.x * 52, wrist[1] - along.y * 52, wrist[2] - along.z * 52], [along.x, along.y, along.z], [[0, 38], [1, 48 + w * 0.6], [40, 47 + w * 0.6], [44, 42], [44, 24]], 20, 3);
   // Armband: a hand's breadth of team cloth with a bright line through it.
   const at = (t: number): V3 => [mix(shoulder[0], elbow[0], t), mix(shoulder[1], elbow[1], t), mix(shoulder[2], elbow[2], t)];
   const dir: V3 = [elbow[0] - shoulder[0], elbow[1] - shoulder[1], elbow[2] - shoulder[2]];
-  const R = 71 + w + (quilt ? 2 : 0);
+  const R = 68 + w + (quilt ? 2 : 0);
   f.turn(c.dye, at(0.34), dir, [[-2, R - 8], [0, R], [66, R - 4.4], [68, R - 13]], 24, 1.6);
   f.turn(c.glow, at(0.34), dir, [[25, R - 4], [25.4, R + 2], [39, R + 1], [39.4, R - 6]], 24, 0.4);
 }

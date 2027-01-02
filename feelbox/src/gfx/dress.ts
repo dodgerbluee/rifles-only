@@ -18,12 +18,11 @@ const DARK = 0x0e1114;
 function cladding(kind: Kind, q: { y: number; h: number }, mood: Mood): Kind {
   const tall = q.y + q.h / 2 > 5;
   if (mood.skyline === "coast" && kind === "brick") return "lime";
-  if ((mood.skyline === "rail" || mood.skyline === "forest") && kind === "brick") return "wood";
+  if (mood.skyline === "forest" && kind === "brick") return "wood";
   // The one thing at a mill that must not burn is the boiler house.
   if (mood.skyline === "forest" && kind === "plaster") return "brick";
   if (mood.skyline === "village" && kind === "brick") return "lime";
   if (mood.skyline === "harbor" && (kind === "lime" || kind === "brick") && tall) return "metal";
-  if (mood.skyline === "quarry" && kind === "lime") return q.h < 0.6 && q.y > 1 ? "wood" : "rock";
   return kind;
 }
 const SNOW = 0xc9d6e6;
@@ -72,7 +71,11 @@ export function dressMap(scene: THREE.Scene, world: World, mood: Mood) {
   const walkable = (q: Box) =>
     world.colliders.some((c) => Math.abs((c.min.x + c.max.x) / 2 - q.x) < 0.02 && Math.abs((c.min.z + c.max.z) / 2 - q.z) < 0.02 && Math.abs((c.min.y + c.max.y) / 2 - q.y) < 0.02);
 
-  const trucks = boxes.filter((q) => q.kind === "metal" && Math.abs(q.h - 1.8) < 0.12 && Math.max(q.w, q.d) > 4.5 && Math.max(q.w, q.d) < 6.5 && Math.min(q.w, q.d) < 2.6);
+  const is = (q: Box, k: keyof typeof COVER_SIZE) => {
+    const [w, h, d] = COVER_SIZE[k];
+    return Math.abs(q.h - h) < 1e-3 && ((Math.abs(q.w - w) < 1e-3 && Math.abs(q.d - d) < 1e-3) || (Math.abs(q.w - d) < 1e-3 && Math.abs(q.d - w) < 1e-3));
+  };
+  const trucks = boxes.filter((q) => q.kind === "metal" && (Math.abs(q.h - 1.8) < 0.12 || is(q, "truck")) && Math.max(q.w, q.d) > 4.5 && Math.max(q.w, q.d) < 6.5 && Math.min(q.w, q.d) < 2.6);
   const cabs = new Set<Box>();
   for (const t of trucks) {
     const cab = boxes.find((q) => q.kind === "metal" && q !== t && q.y > t.y && Math.abs(q.x - t.x) < 2.4 && Math.abs(q.z - t.z) < 2.4 && q.h < 1.3 && q.w < 2.6 && q.d < 2.6);
@@ -83,6 +86,13 @@ export function dressMap(scene: THREE.Scene, world: World, mood: Mood) {
   const { minX, maxX, minZ, maxZ } = world.bounds;
   for (const q of boxes) {
     if (trucks.includes(q) || cabs.has(q)) continue;
+    // The blocks that stand for a low truck's axles are inside it.
+    if (q.kind === "metal" && q.w === 0.7 && q.d === 0.7 && trucks.some((o) => Math.abs(o.x - q.x) < 2 && Math.abs(o.z - q.z) < 1)) continue;
+    const prop = (["rock", "boulder", "sandbags", "hedgehog", "tooth", "palm"] as const).find((k) => is(q, k));
+    if (prop) {
+      props[prop](b, q);
+      continue;
+    }
     const top = q.y + q.h / 2;
     const foot = q.y - q.h / 2;
     const small = Math.max(q.w, q.d) <= 3 && Math.min(q.w, q.d) >= 0.45 && q.h >= 0.6 && q.h <= 2.6;
@@ -103,7 +113,8 @@ export function dressMap(scene: THREE.Scene, world: World, mood: Mood) {
       continue;
     }
     if (q.kind === "metal" && Math.abs(q.h - CANNON[1]) < 0.01 && Math.abs(Math.max(q.w, q.d) - CANNON[0]) < 0.01) {
-      cannon(b, q, (maxZ + minZ) / 2, (maxX + minX) / 2);
+      if (mood.skyline === "beach") fieldGun(b, q);
+      else cannon(b, q, (maxZ + minZ) / 2, (maxX + minX) / 2);
       continue;
     }
     if (q.kind === "leaf") {
@@ -129,7 +140,6 @@ export function dressMap(scene: THREE.Scene, world: World, mood: Mood) {
     }
     const floor = q.offset || (top < 0.06 && Math.min(q.w, q.d) > 30);
     b.box(floor ? "ground" : cladding(q.kind, q, mood), q.x, q.y, q.z, q.w, q.h, q.d);
-    if (mood.skyline === "quarry" && q.kind === "lime" && q.h < 0.6 && top > 1.2 && Math.min(q.w, q.d) > 1.6) deck(b, q, solid);
     if (q.kind === "metal" && q.h > 2 && q.w > 10) hull(b, q);
 
     const edge = Math.max(q.w, q.d) > 50 && q.h > 2;
@@ -344,30 +354,8 @@ function palisade(b: Build, q: Box, top: number) {
 
 type Plate = (bucket: "paint" | "glow" | "metal" | "snow", a: number, y: number, len: number, h: number, thick: number, color: number | readonly number[], out?: number) => void;
 
-/** A quarry gangway: steel edge beams, cross joists, and pipe legs where they reach clear ground. */
-function deck(b: Build, q: Box, solid: (x: number, y: number, z: number, s?: Box) => boolean) {
-  const under = q.y - q.h / 2;
-  const rust = 0x4a2a1c;
-  for (const s of [-1, 1]) {
-    b.box("paint", q.x, under - 0.07, q.z + s * (q.d / 2 - 0.06), q.w, 0.2, 0.09, rust);
-    b.box("paint", q.x + s * (q.w / 2 - 0.06), under - 0.07, q.z, 0.09, 0.2, q.d, rust);
-  }
-  const alongX = q.w > q.d;
-  const L = alongX ? q.w : q.d;
-  for (let a = -L / 2 + 1; a < L / 2; a += 1.4) b.box("paint", q.x + (alongX ? a : 0), under - 0.05, q.z + (alongX ? 0 : a), alongX ? 0.07 : q.w, 0.12, alongX ? q.d : 0.07, rust);
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      const x = q.x + sx * (q.w / 2 - 0.14);
-      const z = q.z + sz * (q.d / 2 - 0.14);
-      if (solid(x, under - 0.4, z) || solid(x, under / 2, z)) continue;
-      b.cyl("paint", [x, 0, z], [x, under, z], 0.055, rust, 0.055, 8);
-      b.box("paint", x, 0.03, z, 0.24, 0.06, 0.24, rust);
-    }
-  }
-}
-
 function window_(b: Build, plate: Plate, a: number, y: number, lit: boolean, r: number, mood: Mood, kind: Kind) {
-  if (mood.skyline === "village" || mood.skyline === "rail" || mood.skyline === "desert" || mood.skyline === "quarry" || mood.skyline === "coast" || mood.skyline === "forest") {
+  if (mood.skyline === "village" || mood.skyline === "desert" || mood.skyline === "dunes" || mood.skyline === "coast" || mood.skyline === "forest") {
     cottage(plate, a, y, lit, r, mood);
     return;
   }
@@ -389,12 +377,12 @@ function window_(b: Build, plate: Plate, a: number, y: number, lit: boolean, r: 
   if (mood.snow > 0) plate("snow", a, y - h / 2 - 0.035, w + 0.26, 0.055, 0.14, SNOW);
 }
 
-/** Narrow casement. Painted shutters in the village, planked-over at the railhead, barred in the desert. */
+/** Narrow casement. Painted shutters in the village, barred in the desert. */
 function cottage(plate: Plate, a: number, y: number, lit: boolean, r: number, mood: Mood) {
   const w = 0.78;
   const h = 1.36;
   const place = mood.skyline;
-  const trim = place === "village" ? 0xb9ab8e : place === "rail" || place === "forest" ? 0x5b4a38 : 0x7a5f42;
+  const trim = place === "village" ? 0xb9ab8e : place === "forest" ? 0x5b4a38 : 0x7a5f42;
   plate("paint", a, y, w + 0.22, h + 0.22, 0.03, trim);
   if (lit) for (const v of [-0.34, 0.34]) plate("glow", a, y + v, w, h / 2 - 0.03, 0.036, mood.window.map((c) => c * (0.5 + 0.5 * hash(r * 77, v))));
   else plate("paint", a, y, w, h, 0.036, 0x121a22);
@@ -410,10 +398,6 @@ function cottage(plate: Plate, a: number, y: number, lit: boolean, r: number, mo
   } else if (place === "forest") {
     plate("paint", a, y + h / 2 + 0.17, w + 0.44, 0.1, 0.18, trim);
     plate("paint", a, y - h / 2 - 0.15, w + 0.34, 0.08, 0.14, trim);
-  } else if (place === "rail") {
-    if (!lit) for (let k = 0; k < 3; k++) plate("paint", a, y - 0.42 + k * 0.42, w + 0.3, 0.17, 0.085, 0x6a5844);
-    plate("snow", a, y + h / 2 + 0.17, w + 0.4, 0.07, 0.16, SNOW);
-    plate("paint", a, y + h / 2 + 0.1, w + 0.4, 0.08, 0.15, trim);
   } else {
     for (const v of [-0.24, 0, 0.24]) plate("paint", a + v, y, 0.025, h, 0.08, DARK);
     plate("paint", a, y + h / 2 + 0.17, w + 0.44, 0.12, 0.2, trim);
@@ -438,7 +422,6 @@ function eaves(b: Build, x: number, y: number, z: number, w: number, d: number, 
 
 /** Solid blocks along the edge of the map: roofs, stacks and vents above play. */
 function roof(b: Build, q: Box, top: number, mood: Mood) {
-  if (mood.skyline === "quarry") return;
   const alongX = q.w >= q.d;
   const r = hash(q.x, q.z);
   const s = Math.min(q.w, q.d);
@@ -530,11 +513,13 @@ function halftrack(b: Build, t: Box, cab?: Box) {
   const L = Math.max(t.w, t.d);
   const W = Math.min(t.w, t.d);
   const y0 = t.y - t.h / 2;
+  // Drawn 1.8 m high, and squat where the box is lower.
+  const k = t.h / 1.8;
   const f = cab ? Math.sign(alongX ? cab.x - t.x : cab.z - t.z) || 1 : 1;
-  const P = (a: number, y: number, s: number): [number, number, number] => (alongX ? [t.x + a * f, y0 + y, t.z + s] : [t.x + s, y0 + y, t.z + a * f]);
+  const P = (a: number, y: number, s: number): [number, number, number] => (alongX ? [t.x + a * f, y0 + y * k, t.z + s] : [t.x + s, y0 + y * k, t.z + a * f]);
   const box = (a: number, y: number, s: number, l: number, h: number, w: number, c: number, pitch = 0) => {
     const p = P(a, y, s);
-    b.box("paint", p[0], p[1], p[2], alongX ? l : w, h, alongX ? w : l, c, 0, alongX ? 0 : -pitch * f, alongX ? pitch * f : 0);
+    b.box("paint", p[0], p[1], p[2], alongX ? l : w, h * k, alongX ? w : l, c, 0, alongX ? 0 : -pitch * f, alongX ? pitch * f : 0);
   };
   const olive = hash(t.x, t.z) < 0.5 ? 0x3b4238 : 0x46504f;
   const lo = 0x2b302a;
@@ -550,7 +535,7 @@ function halftrack(b: Build, t: Box, cab?: Box) {
     const e = s * (W / 2 - 0.2);
     // Front wheel and mudguard.
     const wx = L / 2 - 0.78;
-    b.cyl("paint", P(wx, 0.5, e - 0.17), P(wx, 0.5, e + 0.17), 0.5, 0x121315, 0.5, 24);
+    b.cyl("paint", P(wx, 0.5, e - 0.17), P(wx, 0.5, e + 0.17), 0.5 * k, 0x121315, 0.5 * k, 24);
     b.cyl("paint", P(wx, 0.5, e - 0.185), P(wx, 0.5, e + 0.185), 0.27, olive, 0.27, 16);
     b.cyl("paint", P(wx, 0.5, e - 0.2), P(wx, 0.5, e + 0.2), 0.09, STEEL, 0.09, 10);
     box(wx, 1.06, e, 1.25, 0.08, 0.38, lo);
@@ -560,7 +545,7 @@ function halftrack(b: Build, t: Box, cab?: Box) {
     for (let i = 0; i < 6; i++) {
       const a = a0 + ((a1 - a0) * i) / 5;
       const big = i === 0 || i === 5;
-      const R = big ? 0.4 : 0.3;
+      const R = (big ? 0.4 : 0.3) * k;
       b.cyl("paint", P(a, big ? 0.5 : 0.36, e - 0.15), P(a, big ? 0.5 : 0.36, e + 0.18), R, 0x1b1d1e, R, 20);
       b.cyl("paint", P(a, big ? 0.5 : 0.36, e - 0.16), P(a, big ? 0.5 : 0.36, e + 0.195), R * 0.5, olive, R * 0.5, 12);
     }
@@ -625,6 +610,130 @@ function hull(b: Build, q: Box) {
   b.cyl("paint", [q.x + 3.4, y0 + q.h + 4.2, q.z], [q.x + 3.6, y0 + q.h + 7.6, q.z], 0.85, 0x7a2415, 0.78, 20);
   b.cyl("paint", [q.x - 4.5, y0 + q.h, q.z], [q.x - 4.5, y0 + q.h + 8, q.z], 0.13, 0x9ba3a2, 0.07);
   b.ball("glow", q.x - 4.5, y0 + q.h + 8.1, q.z, 0.12, 0.12, 0.12, [6, 0.5, 0.2]);
+}
+
+/** A faceted stone that fills its box, so what stops a bullet is what you see. */
+function stone(b: Build, q: Box) {
+  const g = new THREE.IcosahedronGeometry(1, 2);
+  const p = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) {
+    const [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)];
+    // Halfway from a ball to a brick.
+    const m = Math.max(Math.abs(x), Math.abs(y), Math.abs(z));
+    const k = (0.42 + 0.58 / m) * (0.93 + 0.13 * hash(x * 3 + q.x, y * 3, z * 3 + q.z));
+    p.setXYZ(i, x * k, y * k, z * k);
+  }
+  g.computeVertexNormals();
+  const m = new THREE.Matrix4().makeRotationY((hash(q.x, q.z) - 0.5) * 0.3);
+  m.scale(new THREE.Vector3(q.w / 1.94, q.h / 1.86, q.d / 1.94)).setPosition(q.x, q.y - 0.05, q.z);
+  b.put("rock", g, m);
+  g.dispose();
+}
+
+function sandbags(b: Build, q: Box) {
+  const along = q.w > q.d;
+  const len = Math.max(q.w, q.d),
+    deep = Math.min(q.w, q.d);
+  const rows = 5,
+    h = q.h / rows;
+  for (let r = 0; r < rows; r++) {
+    const n = 5;
+    for (let i = 0; i < n + (r % 2 ? 1 : 0); i++) {
+      for (const s of [-1, 1]) {
+        const a = Math.max(-len / 2 + 0.22, Math.min(len / 2 - 0.22, ((i + (r % 2 ? 0 : 0.5)) / n - 0.5) * len));
+        const o = (s * deep) / 4;
+        const c = 0.86 + 0.24 * hash(i, r, s + q.x);
+        b.ball("paint", q.x + (along ? a : o), q.y - q.h / 2 + h * (r + 0.5), q.z + (along ? o : a), along ? 0.31 : 0.22, h * 0.6, along ? 0.22 : 0.31, [0.36 * c, 0.265 * c, 0.15 * c]);
+      }
+    }
+  }
+}
+
+/** Three steel beams bolted through one another. */
+function hedgehog(b: Build, q: Box) {
+  const r = q.w / 2 + 0.16;
+  const spin = hash(q.x, q.z) * 6;
+  const foot = q.y - q.h / 2;
+  for (let i = 0; i < 3; i++) {
+    const a = spin + (i * Math.PI * 2) / 3;
+    const dir = new THREE.Vector3(Math.cos(a) * r, q.h / 2, Math.sin(a) * r);
+    const m = new THREE.Matrix4().compose(
+      new THREE.Vector3(q.x, foot + q.h / 2, q.z),
+      new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize()),
+      new THREE.Vector3(1, 1, 1),
+    );
+    const L = dir.length() * 2;
+    for (const [x, z, w, d] of [[0, 0, 0.05, 0.24], [0, 0.13, 0.26, 0.04], [0, -0.13, 0.26, 0.04]] as const) {
+      const g = new THREE.BoxGeometry(w, L, d).translate(x, 0, z);
+      b.put("metal", g, m);
+      g.dispose();
+    }
+  }
+  b.box("metal", q.x, foot + q.h / 2, q.z, 0.5, 0.42, 0.5, undefined, spin);
+}
+
+/** Concrete pyramid on a footing. */
+function tooth(b: Build, q: Box) {
+  const foot = q.y - q.h / 2;
+  b.box("plaster", q.x, foot + 0.15, q.z, q.w, 0.3, q.d);
+  const g = new THREE.CylinderGeometry(0.42, 0.98, q.h - 0.3, 4, 1).rotateY(Math.PI / 4).toNonIndexed();
+  g.computeVertexNormals();
+  b.put("plaster", g, new THREE.Matrix4().setPosition(q.x, foot + 0.3 + (q.h - 0.3) / 2, q.z));
+  g.dispose();
+}
+
+function palm(b: Build, q: Box) {
+  const foot = q.y - q.h / 2;
+  const H = hash(q.x, q.z);
+  const n = 9;
+  // The trunk leans, but never out of the box that stops a shot until it is overhead.
+  const at = (k: number): [number, number, number] => [q.x + Math.cos(H * 6) * 0.9 * k ** 3, foot + q.h * 1.12 * k, q.z + Math.sin(H * 6) * 0.9 * k ** 3];
+  for (let i = 0; i < n; i++) b.cyl("paint", at(i / n), at((i + 1) / n), 0.21 - i * 0.008, i % 2 ? 0x5a4630 : 0x4c3a28, 0.175 - i * 0.008, 10);
+  const [x, y, z] = at(1);
+  for (let f = 0; f < 13; f++) {
+    const a = (f / 13) * Math.PI * 2 + H * 3;
+    const droop = 0.5 + 0.7 * hash(f, q.x);
+    const pos: number[] = [];
+    const rib = (t: number, s: number): [number, number, number] => {
+      const out = t * 2.7;
+      const w = s * 0.34 * Math.sin(Math.PI * Math.min(1, t * 0.86 + 0.1));
+      return [Math.cos(a) * out - Math.sin(a) * w, 0.7 * Math.sin(t * 2) - droop * 1.9 * t * t - Math.abs(s) * 0.12, Math.sin(a) * out + Math.cos(a) * w];
+    };
+    for (let i = 0; i < 6; i++)
+      for (const s of [-1, 1]) {
+        const [p0, p1, p2, p3] = [rib(i / 6, 0), rib((i + 1) / 6, 0), rib(i / 6, s), rib((i + 1) / 6, s)];
+        for (const t of [[p0, p2, p1], [p1, p2, p3], [p0, p1, p2], [p1, p3, p2]]) for (const v of t) pos.push(...v!);
+      }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.computeVertexNormals();
+    b.put("leaf", g, new THREE.Matrix4().setPosition(x, y, z));
+  }
+}
+
+const props = { rock: stone, boulder: stone, sandbags, hedgehog, tooth, palm };
+
+/** Anti-tank gun pointed out to sea. */
+function fieldGun(b: Build, q: Box) {
+  const foot = q.y - q.h / 2;
+  const along = q.w > q.d;
+  const P = (a: number, y: number, s: number): [number, number, number] => (along ? [q.x + a, foot + y, q.z + s] : [q.x + s, foot + y, q.z - a]);
+  const grey = 0x4b5046;
+  const bx = (a: number, y: number, s: number, l: number, h: number, w: number, c = grey) => {
+    const p = P(a, y, s);
+    b.box("paint", p[0], p[1], p[2], along ? l : w, h, along ? w : l, c);
+  };
+  bx(0.25, 0.72, -0.4, 0.07, 0.86, 0.5);
+  bx(0.25, 0.72, 0.4, 0.07, 0.86, 0.5);
+  bx(0.25, 0.42, 0, 0.07, 0.3, 0.34);
+  for (const s of [-0.54, 0.54]) {
+    b.cyl("paint", P(0.1, 0.38, s - 0.07), P(0.1, 0.38, s + 0.07), 0.38, 0x1c1e1f, 0.38, 20);
+    b.cyl("paint", P(0.1, 0.38, s - 0.08), P(0.1, 0.38, s + 0.08), 0.22, grey, 0.22, 14);
+    b.cyl("paint", P(-0.1, 0.4, s * 0.3), P(-1.46, 0.1, s * 0.85), 0.06, grey, 0.05, 8);
+  }
+  b.cyl("paint", P(-0.5, 0.82, 0), P(0.3, 0.84, 0), 0.12, 0x33372f, 0.11, 14);
+  b.cyl("paint", P(0.3, 0.84, 0), P(1.95, 0.9, 0), 0.065, 0x33372f, 0.05, 14);
+  b.cyl("paint", P(1.9, 0.898, 0), P(2.15, 0.906, 0), 0.085, 0x2a2d28, 0.085, 14);
 }
 
 function pine(b: Build, q: Box) {

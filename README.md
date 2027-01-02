@@ -52,7 +52,7 @@ The **lobby** serves the page, the accounts and the server list. The **game** pl
 | Variable | For | Meaning |
 |---|---|---|
 | `GAME_NAME` | game | Name in the server list. Default `Last Wire` |
-| `GAME_MAP` | game | First map: `wharf`, `harbor`, `cove`, `parish`, `cut`, `siding`, `dust2`, `bastion` or `sawmill` |
+| `GAME_MAP` | game | First map: `wharf`, `harbor`, `cove`, `parish`, `cut`, `dday`, `dust2`, `bastion` or `sawmill` |
 | `GAME_PER_TEAM` | game | Players on a side, 1 to 8. Default 5 |
 | `GAME_BOT_SKILL` | game | `easy`, `normal` or `hard` |
 | `TRUSTED_PROXIES` | lobby | Address or range of your reverse proxy, such as `172.18.0.5`. See below |

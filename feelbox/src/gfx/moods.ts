@@ -6,7 +6,7 @@ import type { MapId } from "../maps/kit";
  */
 export type RGB = [number, number, number];
 export type Weather = "snow" | "blizzard" | "rain" | "dust" | "motes" | "embers";
-export type Skyline = "docks" | "harbor" | "depot" | "village" | "quarry" | "rail" | "desert" | "coast" | "forest";
+export type Skyline = "docks" | "harbor" | "depot" | "village" | "dunes" | "beach" | "desert" | "coast" | "forest";
 
 export type Mood = {
   /** Azimuth and elevation of the key light, degrees. */
@@ -109,37 +109,37 @@ export const MOODS: Record<MapId, Mood> = {
     grade: { shadows: [0.95, 0.99, 1.08], highlights: [1.06, 1.01, 0.93], saturation: 1.06, contrast: 1.05 },
     skyline: "village",
   }),
-  // Quarry at last light. Long orange, blue shadow, dust in the air.
+  // Late sun raking over the dunes. Clear air, so a long shot can be taken.
   cut: mood({
-    sun: { az: 292, el: 12, color: [1, 0.5, 0.2], power: 5, disc: 1.3 },
-    sky: { zenith: [0.1, 0.12, 0.26], horizon: [0.85, 0.4, 0.2], glow: [2.6, 0.95, 0.24], cloud: [0.75, 0.3, 0.2], cover: 0.48, stars: 0.15, aurora: 0 },
-    fill: { sky: [0.5, 0.56, 0.78], ground: [0.38, 0.24, 0.16], power: 1.25 },
-    fog: { color: [0.46, 0.27, 0.18], density: 0.0115, height: 8, shafts: 1.5 },
-    weather: "embers",
+    sun: { az: 292, el: 27, color: [1, 0.74, 0.45], power: 5.2, disc: 1.2 },
+    sky: { zenith: [0.1, 0.25, 0.55], horizon: [0.9, 0.68, 0.46], glow: [2.1, 1.15, 0.5], cloud: [0.95, 0.72, 0.54], cover: 0.25, stars: 0, aurora: 0 },
+    fill: { sky: [0.58, 0.72, 1], ground: [0.52, 0.37, 0.22], power: 1.2 },
+    fog: { color: [0.66, 0.49, 0.34], density: 0.0038, height: 10, shafts: 0.9 },
+    weather: "dust",
     amount: 0.7,
     snow: 0,
     wet: 0,
-    lamp: { color: [1, 0.55, 0.2], power: 26, halo: 0.9 },
-    lit: 0.4,
-    tint: { lime: [1.06, 0.9, 0.74], dirt: [1.15, 0.92, 0.66] },
-    grade: { shadows: [0.92, 0.95, 1.14], highlights: [1.08, 1, 0.9], saturation: 1.08, contrast: 1.07 },
-    skyline: "quarry",
+    lamp: { color: [1, 0.6, 0.26], power: 14, halo: 0.5 },
+    lit: 0.05,
+    tint: { sand: [1.12, 0.96, 0.78], lime: [1.06, 0.92, 0.76], rock: [1, 0.86, 0.74], dirt: [1.25, 1, 0.74] },
+    grade: { shadows: [0.92, 0.96, 1.12], highlights: [1.07, 1.01, 0.92], saturation: 1.07, contrast: 1.07 },
+    skyline: "dunes",
   }),
-  // Night freight under floodlights, aurora over the pines.
-  siding: mood({
-    sun: { az: 205, el: 38, color: [0.45, 0.66, 1], power: 0.85, disc: 0.8 },
-    sky: { zenith: [0.008, 0.017, 0.05], horizon: [0.05, 0.095, 0.15], glow: [0.12, 0.2, 0.32], cloud: [0.04, 0.06, 0.095], cover: 0.3, stars: 1.2, aurora: 1.1 },
-    fill: { sky: [0.24, 0.46, 0.8], ground: [0.12, 0.15, 0.22], power: 0.62 },
-    env: 1.2,
-    fog: { color: [0.075, 0.125, 0.19], density: 0.017, height: 8, shafts: 0.8 },
-    weather: "blizzard",
-    amount: 0.8,
-    wet: 0.1,
-    lamp: { color: [1, 0.66, 0.32], power: 44, halo: 1.4 },
-    lit: 0.5,
-    grade: { shadows: [0.92, 1.02, 1.12], highlights: [1.05, 1.01, 0.93], saturation: 1.08, contrast: 1.05 },
-    tint: { wood: [0.72, 0.66, 0.62] },
-    skyline: "rail",
+  // Low cloud and drizzle over the landing beach.
+  dday: mood({
+    sun: { az: 118, el: 34, color: [0.86, 0.9, 0.95], power: 2.1, disc: 0 },
+    sky: { zenith: [0.2, 0.25, 0.3], horizon: [0.5, 0.55, 0.58], glow: [0.72, 0.72, 0.68], cloud: [0.4, 0.44, 0.48], cover: 0.9, stars: 0, aurora: 0 },
+    fill: { sky: [0.66, 0.76, 0.86], ground: [0.34, 0.33, 0.29], power: 1.7 },
+    fog: { color: [0.44, 0.5, 0.54], density: 0.0066, height: 10, shafts: 0.4 },
+    weather: "rain",
+    amount: 0.35,
+    snow: 0,
+    wet: 0.5,
+    lamp: { color: [1, 0.68, 0.36], power: 18, halo: 0.6 },
+    lit: 0.1,
+    tint: { metal: [1, 0.8, 0.6], sand: [0.84, 0.86, 0.84], plaster: [0.72, 0.78, 0.8], grass: [1.1, 1.12, 0.95], dirt: [0.8, 0.8, 0.78] },
+    grade: { shadows: [0.95, 1, 1.05], highlights: [1.02, 1.01, 0.97], saturation: 0.84, contrast: 1.09 },
+    skyline: "beach",
   }),
   // Golden hour in the old town.
   dust2: mood({

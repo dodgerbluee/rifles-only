@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { finish, makeKit, sky, T, type Kit } from "./kit";
 import type { Site, SitePad, World } from "../world";
+import { fieldShade, fieldY, footing, landFaces, makeField, type Field, type LandSpec } from "../land";
 import { addSiteOutlinePads, mergeSitePads, siteBounds, siteCentroid, sitePads } from "../world";
 
 export type ThemeId = "winter" | "harbor" | "stone" | "dust";
@@ -22,7 +23,7 @@ export type BuildingSpec = {
   y?: number;
   h?: number;
   floors?: number;
-  /** Walkable decks between storeys. Omitted = floors (Siding / Yard). */
+  /** Walkable decks between storeys. Omitted = floors (Yard). */
   interior?: BuildingInterior;
   /** Walkable lid. Omitted / true = roof on. False = open top (courtyard). */
   roof?: boolean;
@@ -83,7 +84,7 @@ export const RAMP_RISE_MAX = 12;
 export const RAMP_Y_MIN = -8;
 export const RAMP_Y_MAX = 12;
 
-export type CoverKind = "crate" | "jumpCrate" | "fullCrate" | "low" | "high" | "truck" | "logs" | "cannon";
+export type CoverKind = "crate" | "jumpCrate" | "fullCrate" | "low" | "high" | "truck" | "logs" | "cannon" | "rock" | "boulder" | "sandbags" | "hedgehog" | "tooth" | "palm";
 
 export type CoverSpec = {
   x: number;
@@ -109,6 +110,12 @@ export const COVER_SIZE: Record<CoverKind, [number, number, number]> = {
   truck: [5.2, 1.4, 2.1],
   logs: [5.2, 1.98, 2.2], // felled trunks, stacked over head height
   cannon: [3, 1.15, 1.3], // crouch behind it, shoot over it
+  rock: [2.4, 1.2, 1.9],
+  boulder: [3.6, 2.5, 2.9],
+  sandbags: [2.6, 1.02, 0.8],
+  hedgehog: [1.2, 1.25, 1.2],
+  tooth: [1.5, 1.3, 1.5],
+  palm: [0.42, 5.2, 0.42],
 };
 
 /** Cover tops are standable. High is a wall you can still land on if you get up there. */
@@ -121,6 +128,12 @@ export const COVER_WALK: Record<CoverKind, boolean> = {
   truck: true,
   logs: true,
   cannon: true,
+  rock: true,
+  boulder: true,
+  sandbags: true,
+  hedgehog: true,
+  tooth: true,
+  palm: false,
 };
 
 export type ClimbDir = "+x" | "-x" | "+z" | "-z";
@@ -178,6 +191,8 @@ export type LayoutSpec = {
   lintels?: boolean;
   /** Hanging lights, for rooms a lamp post does not fit in. */
   lights?: [number, number, number][];
+  /** Rolling ground in place of the flat lot. Anything without a height of its own stands on it. */
+  land?: LandSpec;
   buildings?: BuildingSpec[];
   slabs?: SlabSpec[];
   partitions?: PartitionSpec[];
@@ -566,7 +581,10 @@ function buildStorey(
 function coverMat(kit: Kit, kind: CoverKind, h: number) {
   if (kind === "low") return kit.mat("brick", 2, 0.6);
   if (kind === "high") return kit.mat("brick", 0.6, 2);
-  if (kind === "truck" || kind === "cannon") return kit.mat("metal", 4, 1.4);
+  if (kind === "rock" || kind === "boulder") return kit.mat("lime", 2, 1);
+  if (kind === "sandbags") return kit.mat("sand", 2, 1);
+  if (kind === "tooth") return kit.mat("plaster", 1, 1);
+  if (kind === "truck" || kind === "cannon" || kind === "hedgehog") return kit.mat("metal", 4, 1.4);
   return kit.mat("wood", 1, h > 1.6 ? 2 : 1);
 }
 
@@ -658,7 +676,52 @@ export function layoutPlaceName(spec: LayoutSpec, x: number, z: number, _y = 0):
   return siteName;
 }
 
-export function compileLayout(scene: THREE.Scene, spec: LayoutSpec, opts?: { clay?: boolean }): World {
+/** Stand everything that has no height of its own on the ground. */
+function standOn(spec: LayoutSpec, f: Field): LayoutSpec {
+  const put = <T extends { x: number; z: number; y?: number }>(list: T[] | undefined, size: (o: T) => [number, number]) =>
+    list?.map((o) => (o.y === undefined ? { ...o, y: footing(f, o.x, o.z, ...size(o)) } : o));
+  const at = ([x, z, y]: [number, number, number?]): [number, number, number] => [x, z, y ?? fieldY(f, x, z)];
+  return {
+    ...spec,
+    buildings: put(spec.buildings, (b) => [b.w, b.d]),
+    partitions: put(spec.partitions, (p) => [p.w, p.d]),
+    cover: put(spec.cover, (c) => {
+      const [w, , d] = COVER_SIZE[c.kind];
+      return c.turn ? [d, w] : [w, d];
+    }),
+    climbs: spec.climbs?.map((c) => (c.startY === undefined ? { ...c, startY: fieldY(f, c.x, c.z) } : c)),
+    sites: put(spec.sites, () => [1, 1])!,
+    plantSpawns: spec.plantSpawns.map(at),
+    watchSpawns: spec.watchSpawns.map(at),
+    routes: spec.routes.map((r) => r.map(at)),
+  };
+}
+
+function addLand(kit: Kit, land: LandSpec, f: Field) {
+  const top = f.h.reduce((a, y) => Math.max(a, y), 0);
+  for (const [name, pos] of landFaces(land, f)) {
+    const nor = new Float32Array(pos.length);
+    for (let i = 0; i < pos.length; i += 3) nor.set(fieldShade(f, pos[i]!, pos[i + 2]!), i);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+    const mesh = new THREE.Mesh(g, kit.mat(name as LandSpec["mat"], 20, 20));
+    mesh.receiveShadow = true;
+    kit.root.add(mesh);
+    kit.shootables.push(mesh);
+  }
+  kit.colliders.push({
+    min: new THREE.Vector3(f.x0, -2, f.z0),
+    max: new THREE.Vector3(f.x0 + f.nx * f.cell, top + 0.01, f.z0 + f.nz * f.cell),
+    walk: true,
+    shot: true,
+    land: f,
+  });
+}
+
+export function compileLayout(scene: THREE.Scene, written: LayoutSpec, opts?: { clay?: boolean }): World {
+  const field = written.land ? makeField(written.land, written.bounds) : null;
+  const spec = field ? standOn(written, field) : written;
   const kit = makeKit(scene);
   const clay = !!opts?.clay;
   const theme = THEMES[spec.theme];
@@ -710,18 +773,20 @@ export function compileLayout(scene: THREE.Scene, spec: LayoutSpec, opts?: { cla
   scene.add(sun);
 
   const lot: XzRect = { x: cx, z: cz, w: gw + 6, d: gd + 6 };
-  const rim = kit.mat(spec.rim ?? theme.wall, 20, 6);
+  const rim = field ? null : kit.mat(spec.rim ?? theme.wall, 20, 6);
   const rimH = (w: DoorWall) => spec.wallHs?.[w] ?? H;
-  wallAlongX(kit, maxZ, minX, maxX, 0, rimH("n"), rim, []);
-  wallAlongX(kit, minZ, minX, maxX, 0, rimH("s"), rim, []);
-  wallAlongZ(kit, maxX, minZ, maxZ, 0, rimH("e"), rim, []);
-  wallAlongZ(kit, minX, minZ, maxZ, 0, rimH("w"), rim, []);
+  if (rim) {
+    wallAlongX(kit, maxZ, minX, maxX, 0, rimH("n"), rim, []);
+    wallAlongX(kit, minZ, minX, maxX, 0, rimH("s"), rim, []);
+    wallAlongZ(kit, maxX, minZ, maxZ, 0, rimH("e"), rim, []);
+    wallAlongZ(kit, minX, minZ, maxZ, 0, rimH("w"), rim, []);
+  }
 
   // A wall low enough to see over still has to keep people in.
   for (const [side, x, z, w, d] of [["n", cx, maxZ, gw, T], ["s", cx, minZ, gw, T], ["e", maxX, cz, T, gd], ["w", minX, cz, T, gd]] as const) {
-    const h = rimH(side);
+    const h = field ? 0 : rimH(side);
     if (h >= 5.5) continue;
-    kit.colliders.push({ min: new THREE.Vector3(x - w / 2, h, z - d / 2), max: new THREE.Vector3(x + w / 2, h + 8, z + d / 2), walk: false, shot: false });
+    kit.colliders.push({ min: new THREE.Vector3(x - w / 2, h, z - d / 2), max: new THREE.Vector3(x + w / 2, h + (field ? 30 : 8), z + d / 2), walk: false, shot: false });
   }
 
   const buildings = spec.buildings ?? [];
@@ -773,7 +838,8 @@ export function compileLayout(scene: THREE.Scene, spec: LayoutSpec, opts?: { cla
     ...resolved.filter((s) => s.y <= DECK_H + WALK_Y_EPS),
     ...(spec.ramps ?? []).filter((r) => rampLow(r) < 0.2).map((r) => ({ x: r.x, z: r.z, w: r.w, d: r.d })),
   ];
-  for (const p of punchRects(lot, groundHoles)) {
+  if (field) addLand(kit, spec.land!, field);
+  else for (const p of punchRects(lot, groundHoles)) {
     const gmat = kit.mat(spec.ground ?? theme.ground, p.w / 2, p.d / 2);
     gmat.polygonOffset = true;
     gmat.polygonOffsetFactor = 1;
@@ -818,8 +884,8 @@ export function compileLayout(scene: THREE.Scene, spec: LayoutSpec, opts?: { cla
     for (const [x, z] of spec.lamps ?? []) kit.box(x, 1.6, z, 0.2, 3.2, 0.2, lampMat, false);
     for (const [x, z] of spec.trees ?? []) kit.box(x, 2, z, 1.8, 4, 1.8, treeMat, false);
   } else {
-    for (const [x, z] of spec.lamps ?? spec.sites.map((s) => [s.x, s.z] as [number, number])) kit.lamp(x, z);
-    for (const [x, z] of spec.trees ?? []) kit.tree(x, z);
+    for (const [x, z] of spec.lamps ?? spec.sites.map((s) => [s.x, s.z] as [number, number])) kit.lamp(x, z, undefined, field ? fieldY(field, x, z) : 0);
+    for (const [x, z] of spec.trees ?? []) kit.tree(x, z, undefined, field ? fieldY(field, x, z) : 0);
     for (const [x, z, y] of spec.lights ?? []) {
       const light = new THREE.PointLight(0xffd09a, 10, 11, 1.6);
       light.position.set(x, y, z);
@@ -831,7 +897,7 @@ export function compileLayout(scene: THREE.Scene, spec: LayoutSpec, opts?: { cla
   const watchSpawns = spec.watchSpawns.map(([x, z, y]) => kit.v(x, z, y));
   const waypoints = spec.routes.map((r) => r.map(([x, z, y]) => kit.v(x, z, y)));
 
-  return finish(kit, {
+  const world = finish(kit, {
     id: spec.id,
     title: spec.title,
     blurb: spec.blurb,
@@ -858,6 +924,8 @@ export function compileLayout(scene: THREE.Scene, spec: LayoutSpec, opts?: { cla
     }),
     placeName: (x, z, y) => layoutPlaceName(spec, x, z, y),
   });
+  if (spec.land) world.margin = spec.land.margin;
+  return world;
 }
 
 /** Tight yard used to prove the compiler, not a rotation map. */

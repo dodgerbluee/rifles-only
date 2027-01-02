@@ -1,380 +1,207 @@
 import * as THREE from "three";
-import { makeKit, sky, finish, T } from "./kit";
-import type { BoxFn, MatFn, Kit } from "./kit";
+import { compileLayout, type LayoutSpec } from "./layout";
 import type { World } from "../world";
-import type { LayoutSpec } from "./layout";
 
-type Kind = "plaster" | "brick" | "wood" | "cobble";
+/** First floors, and the chapel's gallery. */
+const UP = 2.88;
 
-/** Carentan-like suburb: open yards, three streets, chapel A, gardens B. */
-export function buildParish(scene: THREE.Scene): World {
-  const kit = makeKit(scene);
-  const { box, mat, v, siteMarker, lamp, pad, climb } = kit;
-
-  scene.background = new THREE.Color(0x9aa094);
-  scene.fog = new THREE.Fog(0x8a8478, 14, 44);
-  sky(scene, "#9aa094", "#6a6860");
-  scene.add(new THREE.HemisphereLight(0xc8c2b0, 0x4a463c, 0.9));
-  const sun = new THREE.DirectionalLight(0xd8d0c0, 0.52);
-  sun.position.set(10, 46, -8);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.camera.near = 2;
-  sun.shadow.camera.far = 120;
-  sun.shadow.camera.left = -52;
-  sun.shadow.camera.right = 52;
-  sun.shadow.camera.top = 42;
-  sun.shadow.camera.bottom = -42;
-  sun.shadow.bias = -0.0006;
-  scene.add(sun);
-
-  const H = 6.4;
-  box(0, -0.06, 4, 89.2, 0.12, 57.2, mat("dirt", 40, 28), true, true);
-  box(2, 0.02, 2, 4.6, 0.04, 40, mat("cobble", 3, 18), false);
-  box(-12, 0.02, 2, 3.6, 0.04, 32, mat("cobble", 2, 14), false);
-  box(18, 0.02, 2, 3.6, 0.04, 28, mat("cobble", 2, 12), false);
-  box(2, 0.02, 4, 28, 0.035, 4.0, mat("cobble", 14, 3), false);
-  box(2, 0.02, -8, 24, 0.035, 3.4, mat("cobble", 12, 3), false);
-
-  box(0, H / 2, 32.35, 90, H, 0.5, mat("brick", 28, 6));
-  box(0, H / 2, -24.25, 90, H, 0.5, mat("brick", 28, 6));
-  box(-44.35, H / 2, 4, 0.5, H, 57.5, mat("brick", 22, 6));
-  box(44.35, H / 2, 4, 0.5, H, 57.5, mat("brick", 22, 6));
-
-  chapel(box, mat, pad, siteMarker, v);
-  gardens(box, mat, pad, siteMarker, v);
-  westHouse(box, mat, climb);
-  eastHouse(box, mat);
-  square(box, mat, kit.root);
-  openYards(box, mat);
-  dressParish(box, mat, lamp);
-
-  return finish(kit, {
-    id: "parish",
-    title: "Parish",
-    blurb: "Norman streets. Plant the Wire at A or B.",
-    plantSpawns: [v(8, 29), v(7.2, 28.2), v(8.8, 28.2), v(8, 27.6), v(9, 29)],
-    watchSpawns: [v(-6, -20), v(-4, -20), v(-2, -20), v(-6, -18), v(0, -18)],
-    waypoints: [
-      [v(-4, -14), v(-8, -8), v(-11, -8), v(-16, -8)],
-      [v(-4, -14), v(2, -6), v(2, 4), v(2, 12), v(8, 18), v(8, 22)],
-      [v(-4, -14), v(-12, 8), v(-12, 14), v(2, 16), v(8, 20)],
-      [v(8, 28.4), v(8, 22), v(8, 18)],
-      [v(8, 28.4), v(2, 16), v(-12, 8), v(-12, -8), v(-16, -8)],
-      [v(8, 28.4), v(20, 28), v(20, 16), v(18, 4), v(18, -4), v(2, -8), v(-4, -10)],
-      [v(6, 20), v(8, 22), v(10, 22)],
-      [v(-18, -10), v(-16, -8), v(-14, -6)],
-      [v(-16, -1.5, 2.8), v(-16, 2, 2.8), v(-15, 4, 2.8)],
-    ],
-    bounds: { minX: -44.5, maxX: 44.5, minZ: -24.5, maxZ: 32.5 },
-    sites: [
-      { id: "loft", call: "A", name: "Chapel", x: 8, y: 0, z: 22, r: 3, w: 6, d: 6 },
-      { id: "well", call: "B", name: "Gardens", x: -16, y: 0, z: -8, r: 3.2, w: 6.4, d: 6.4 },
-    ],
-    placeName: (x, z, y = 0) => {
-      if (z < -16 && x > -12 && x < 8) return "South yard";
-      if (z > 26 && x > 2 && x < 18) return "Chapel yard";
-      if (x > 1 && x < 15 && z > 16 && z < 27) return "Chapel";
-      if (x > -22 && x < -10 && z > -15 && z < -1) return "Gardens";
-      if (x > -4 && x < 8 && z > 0 && z < 8) return "Square";
-      if (y > 2.2 && x < -13 && z > -3 && z < 10) return "West 2F";
-      if (Math.abs(x - 2) < 4 && z > -16 && z < 16) return "High street";
-      if (x < -10 && z > -2 && z < 16) return "West street";
-      if (x > 14 && z > -8 && z < 16) return "East street";
-      return "Parish";
-    },
-  });
-}
-
-function chapel(
-  box: BoxFn,
-  mat: MatFn,
-  pad: Kit["pad"],
-  siteMarker: Kit["siteMarker"],
-  v: Kit["v"],
-) {
-  const h = 5.6;
-  wallZ(box, mat, 2.2, 16.4, 26.4, h, [
-    { z0: 20.6, z1: 23.2, y0: 1.15, y1: 2.55 },
-  ], "plaster");
-  wallZ(box, mat, 13.8, 16.4, 26.4, h, [
-    { z0: 18.4, z1: 20.0, y0: 1.15, y1: 2.5 },
-    { z0: 22.8, z1: 24.4, y0: 1.15, y1: 2.5 },
-  ], "plaster");
-  wallX(box, mat, 16.4, 2.2, 13.8, h, [{ x0: 6.6, x1: 9.4, y0: 0, y1: 2.25 }], "plaster");
-  wallX(box, mat, 26.4, 2.2, 13.8, h, [{ x0: 6.6, x1: 9.4, y0: 0, y1: 2.25 }], "plaster");
-  box(8, 5.72, 21.4, 12.0, 0.16, 10.4, mat("wood", 10, 8, 0.8, 0.02), false);
-
-  box(5.0, 0.42, 18.2, 1.7, 0.84, 0.55, mat("wood", 1.6, 0.5), true, true);
-  box(11.0, 0.42, 18.2, 1.7, 0.84, 0.55, mat("wood", 1.6, 0.5), true, true);
-  box(5.0, 0.42, 19.4, 1.7, 0.84, 0.55, mat("wood", 1.6, 0.5), true, true);
-  box(11.0, 0.42, 19.4, 1.7, 0.84, 0.55, mat("wood", 1.6, 0.5), true, true);
-  box(5.2, 0.65, 21.6, 2.2, 1.3, 0.6, mat("plaster", 2, 1.2));
-
-  pad(8, 0.04, 22, 6, 6);
-  siteMarker(v(8, 22, 3.1), "A");
-  siteMarker(v(8, 16.2, 2.5), "A");
-}
-
-function gardens(
-  box: BoxFn,
-  mat: MatFn,
-  pad: Kit["pad"],
-  siteMarker: Kit["siteMarker"],
-  v: Kit["v"],
-) {
-  const h = 2.8;
-  const brick = mat("brick", 10, 3);
-  box(-22.15, h / 2, -8, T, h, 12.6, brick);
-  wallZ(box, mat, -10.0, -14.3, -1.8, h, [{ z0: -10.4, z1: -4.2, y0: 0, y1: 2.2 }], "brick");
-  box(-16.1, h / 2, -14.25, 12.4, h, T, brick);
-  box(-19.6, h / 2, -1.75, 5.2, h, T, brick);
-  box(-13.8, h / 2, -1.75, 3.2, h, T, brick);
-
-  box(-20.2, 0.55, -11.4, 1.3, 1.1, 1.1, mat("leaf", 1.2, 1));
-  box(-12.4, 0.5, -4.6, 1.2, 1.0, 1.0, mat("leaf", 1.1, 1));
-  cover(box, mat, -12.8, -12.0);
-
-  pad(-16, 0.04, -8, 6.4, 6.4);
-  siteMarker(v(-16, -8, 2.6), "B");
-  siteMarker(v(-11, -4, 2.3), "B");
-}
-
-function westHouse(box: BoxFn, mat: MatFn, climb: Kit["climb"]) {
-  const h = 5.4;
-  wallZ(box, mat, -22.2, 0.4, 10.0, h, [
-    { z0: 3.6, z1: 5.2, y0: 1.15, y1: 2.45 },
-    { z0: 6.8, z1: 8.2, y0: 3.15, y1: 4.45 },
-  ], "brick");
-  wallZ(box, mat, -13.8, 0.4, 10.0, h, [
-    { z0: 3.8, z1: 6.2, y0: 0, y1: 2.2 },
-    { z0: 1.2, z1: 2.6, y0: 1.15, y1: 2.45 },
-    { z0: 7.0, z1: 8.4, y0: 3.15, y1: 4.45 },
-  ], "brick");
-  wallX(box, mat, 0.4, -22.2, -13.8, h, [
-    { x0: -17.4, x1: -14.8, y0: 2.8, y1: 5.05 },
-  ], "brick");
-  wallX(box, mat, 10.0, -22.2, -13.8, h, [
-    { x0: -19.0, x1: -17.4, y0: 1.15, y1: 2.45 },
-  ], "brick");
-
-  box(-17.9, 2.72, 3.2, 7.0, 0.16, 4.8, mat("wood", 6, 4, 0.8, 0.02), true, true);
-  box(-16.1, 2.72, 7.6, 3.4, 0.16, 4.0, mat("wood", 3, 4, 0.8, 0.02), true, true);
-  box(-16.2, 2.72, -1.0, 4.6, 0.16, 3.6, mat("wood", 4, 3, 0.8, 0.02), true, true);
-
-  climb(-21.2, -1.5, "+x", 2.8, 2.4, 0);
-
-  box(-16.4, 0.5, 7.4, 1.15, 1.0, 1.05, mat("wood", 1, 0.9), true, true);
-  box(-15.2, 3.3, 6.4, 1.1, 1.0, 1.0, mat("wood", 1, 0.8), true, true);
-
-  box(-18, 5.48, 5.2, 8.8, 0.16, 10.0, mat("wood", 8, 8, 0.7, 0.04), false);
-}
-
-function eastHouse(box: BoxFn, mat: MatFn) {
-  const h = 4.2;
-  wallZ(box, mat, 13.8, -0.4, 9.8, h, [
-    { z0: 3.2, z1: 5.6, y0: 0, y1: 2.2 },
-    { z0: 0.8, z1: 2.2, y0: 1.15, y1: 2.45 },
-    { z0: 6.6, z1: 8.0, y0: 1.15, y1: 2.45 },
-  ], "plaster");
-  wallZ(box, mat, 22.2, -0.4, 9.8, h, [
-    { z0: 3.6, z1: 5.0, y0: 1.15, y1: 2.45 },
-  ], "plaster");
-  wallX(box, mat, -0.4, 13.8, 22.2, h, [{ x0: 16.4, x1: 18.0, y0: 1.15, y1: 2.45 }], "plaster");
-  wallX(box, mat, 9.8, 13.8, 22.2, h, [{ x0: 16.8, x1: 18.2, y0: 1.15, y1: 2.45 }], "plaster");
-  box(18, 4.32, 4.7, 8.8, 0.16, 10.6, mat("wood", 8, 8, 0.8, 0.02), false);
-  box(18.6, 0.5, 6.4, 1.15, 1.0, 1.05, mat("wood", 1, 0.9), true, true);
-}
-
-function square(box: BoxFn, mat: MatFn, root: THREE.Group) {
-  box(2, 0.32, 4, 3.4, 0.64, 3.4, mat("cobble", 3, 3));
-  const ring = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.7, 0.7, 16), mat("cobble", 3, 1));
-  ring.position.set(2, 0.36, 4);
-  ring.castShadow = true;
-  ring.receiveShadow = true;
-  root.add(ring);
-  const water = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.95, 0.95, 0.1, 14),
-    new THREE.MeshStandardMaterial({ color: 0x4a5a58, roughness: 0.22, metalness: 0.3 }),
-  );
-  water.position.set(2, 0.68, 4);
-  root.add(water);
-}
-
-function openYards(box: BoxFn, mat: MatFn) {
-  box(-8.4, 0.7, -21.2, 1.6, 1.4, 0.7, mat("wood", 1.4, 1.2));
-  cover(box, mat, -1.2, -20.4);
-  box(6.4, 0.38, 29.2, 1.8, 0.76, 0.7, mat("brick", 1.6, 0.6));
-  box(14.2, 0.36, 28.4, 1.5, 0.72, 0.65, mat("brick", 1.4, 0.6));
-  cover(box, mat, 20.4, 22.6);
-}
-
-function dressParish(box: BoxFn, mat: MatFn, lamp: Kit["lamp"]) {
-  cover(box, mat, -8, -10);
-  cover(box, mat, 6, -6);
-  cover(box, mat, -8, 8);
-  cover(box, mat, 10, 12);
-  cover(box, mat, 18, -6);
-
-  box(-2.2, 0.36, -10.4, 1.3, 0.72, 1.0, mat("brick", 1.2, 0.6), true, true);
-  box(12.4, 0.34, 10.2, 1.2, 0.68, 0.9, mat("brick", 1.1, 0.6), true, true);
-
-  lamp(2, -10, 0xffc090);
-  lamp(2, 4, 0xffc090);
-  lamp(-12, 2, 0xffc090);
-  lamp(18, 4, 0xffc090);
-  lamp(8, 18, 0xffd4a0);
-  lamp(10, 28, 0xffc090);
-}
-
-function cover(box: BoxFn, mat: MatFn, x: number, z: number) {
-  box(x, 0.5, z, 1.15, 1.0, 1.05, mat("wood", 1.1, 0.9), true, true);
-  box(x + 1.05, 0.46, z + 0.15, 1.0, 0.92, 0.95, mat("wood", 1, 0.8), true, true);
-}
-
-type HoleZ = { z0: number; z1: number; y0: number; y1: number };
-type HoleX = { x0: number; x1: number; y0: number; y1: number };
-
-function wallZ(box: BoxFn, mat: MatFn, x: number, z0: number, z1: number, h: number, holes: HoleZ[], kind: Kind) {
-  const solids = subtract1d(z0, z1, holes.map((hole) => [hole.z0, hole.z1] as [number, number]));
-  for (const [a, b] of solids) {
-    const z = (a + b) / 2;
-    const sz = b - a;
-    if (sz < 0.05) continue;
-    box(x, h / 2, z, T, h, sz, mat(kind, sz, h));
-  }
-  for (const hole of holes) {
-    if (hole.y0 > 0.05) {
-      const sy = hole.y0;
-      box(x, sy / 2, (hole.z0 + hole.z1) / 2, T, sy, hole.z1 - hole.z0, mat(kind, hole.z1 - hole.z0, sy));
-    }
-    if (hole.y1 < h - 0.05) {
-      const sy = h - hole.y1;
-      box(x, hole.y1 + sy / 2, (hole.z0 + hole.z1) / 2, T, sy, hole.z1 - hole.z0, mat(kind, hole.z1 - hole.z0, sy));
-    }
-  }
-}
-
-function wallX(box: BoxFn, mat: MatFn, z: number, x0: number, x1: number, h: number, holes: HoleX[], kind: Kind) {
-  const solids = subtract1d(x0, x1, holes.map((hole) => [hole.x0, hole.x1] as [number, number]));
-  for (const [a, b] of solids) {
-    const x = (a + b) / 2;
-    const sx = b - a;
-    if (sx < 0.05) continue;
-    box(x, h / 2, z, sx, h, T, mat(kind, sx, h));
-  }
-  for (const hole of holes) {
-    if (hole.y0 > 0.05) {
-      const sy = hole.y0;
-      box((hole.x0 + hole.x1) / 2, sy / 2, z, hole.x1 - hole.x0, sy, T, mat(kind, hole.x1 - hole.x0, sy));
-    }
-    if (hole.y1 < h - 0.05) {
-      const sy = h - hole.y1;
-      box((hole.x0 + hole.x1) / 2, hole.y1 + sy / 2, z, hole.x1 - hole.x0, sy, T, mat(kind, hole.x1 - hole.x0, sy));
-    }
-  }
-}
-
-function subtract1d(a: number, b: number, holes: [number, number][]) {
-  let spans: [number, number][] = [[Math.min(a, b), Math.max(a, b)]];
-  const hs = holes
-    .map(([s, e]) => [Math.min(s, e), Math.max(s, e)] as [number, number])
-    .sort((p, q) => p[0] - q[0]);
-  for (const [hs0, hs1] of hs) {
-    const next: [number, number][] = [];
-    for (const [s, e] of spans) {
-      if (hs1 <= s || hs0 >= e) {
-        next.push([s, e]);
-        continue;
-      }
-      if (hs0 > s) next.push([s, hs0]);
-      if (hs1 < e) next.push([hs1, e]);
-    }
-    spans = next;
-  }
-  return spans;
-}
-
-/** Studio copy of Parish so the streets can be edited and finalized. */
+/**
+ * A Norman village. Ember comes in by the south-east lane, Stone holds the north-west corner, so
+ * each site is about as far from one as from the other. A is the chapel, B the walled gardens.
+ * The square between them is small, and the town hall's upper windows look over all of it.
+ */
 export const PARISH_SPEC: LayoutSpec = {
   id: "parish",
   title: "Parish",
   blurb: "Norman streets. Plant the Wire at A or B.",
   theme: "stone",
-  bounds: { minX: -44.5, maxX: 44.5, minZ: -24.5, maxZ: 32.5 },
+  lintels: true,
+  wallH: 6.4,
+  bounds: { minX: -36, maxX: 36, minZ: -25, maxZ: 31 },
   buildings: [
-    { x: 8, z: 21.4, w: 11.6, d: 10, floors: 1, doors: [{ wall: "s" }, { wall: "n" }], mat: "plaster" },
+    // Chapel. Nave, and a gallery over the west end.
     {
-      x: -18,
-      z: 5.2,
-      w: 8.4,
-      d: 9.6,
-      floors: 2,
-      doors: [{ wall: "e" }],
-      windows: [{ wall: "e", at: -2.8, floor: 0 }, { wall: "w", at: 1.6, floor: 1 }],
-      mat: "brick",
+      x: 8, z: 21.4, w: 12, d: 10, floors: 2, interior: "empty", mat: "plaster",
+      doors: [{ wall: "s", at: 1.2 }, { wall: "n", at: 2.6 }, { wall: "e", at: -2.4 }],
+      windows: [{ wall: "s", at: 4.2, width: 1.8 }, { wall: "e", at: 2, width: 2 }, { wall: "w", at: 1, floor: 1, width: 2 }, { wall: "s", at: -4.2, floor: 1, width: 1.8 }, { wall: "n", at: -3.6, floor: 1, width: 1.8 }],
     },
+    // West house, over the gardens.
     {
-      x: 18,
-      z: 4.7,
-      w: 8.4,
-      d: 10.2,
-      floors: 1,
-      doors: [{ wall: "w" }],
-      windows: [{ wall: "w", at: -2.6, floor: 0 }, { wall: "e", at: -0.4, floor: 0 }],
-      mat: "plaster",
+      x: -18, z: 5.2, w: 8.4, d: 9.6, floors: 2, interior: "empty", mat: "brick",
+      doors: [{ wall: "e", at: -1 }, { wall: "n", at: 1.6 }, { wall: "s", at: 1.6 }],
+      windows: [{ wall: "e", at: 2.6, width: 2 }, { wall: "s", at: 0.6, floor: 1, width: 2.6 }, { wall: "e", at: -1, floor: 1, width: 2.4 }, { wall: "w", at: -2, width: 1.8 }],
     },
-    { x: -16.1, z: -8, w: 12.2, d: 12.6, floors: 1, interior: "empty", doors: [{ wall: "e" }], mat: "brick" },
+    // East house.
+    {
+      x: 18, z: 4.7, w: 8.4, d: 10.2, floors: 2, interior: "empty", mat: "plaster",
+      doors: [{ wall: "w", at: 1.6 }, { wall: "e", at: -3 }, { wall: "s", at: -1.4 }],
+      windows: [{ wall: "w", at: -2.6, width: 2 }, { wall: "w", at: 0.6, floor: 1, width: 2.4 }, { wall: "n", at: -1.6, floor: 1, width: 2.4 }, { wall: "s", at: -1, floor: 1, width: 2 }],
+    },
+    // Town hall.
+    {
+      x: 3.4, z: -8.8, w: 11, d: 8, floors: 2, interior: "empty", mat: "brick",
+      doors: [{ wall: "n", at: -1 }, { wall: "s", at: 2 }, { wall: "w", at: -1.6 }, { wall: "e", at: 2 }],
+      windows: [{ wall: "n", at: 2.8, width: 2 }, { wall: "n", at: -2.6, floor: 1, width: 2.4 }, { wall: "n", at: 1.6, floor: 1, width: 2.4 }, { wall: "w", floor: 1, width: 2.4 }, { wall: "e", at: -1, floor: 1, width: 2 }],
+    },
+    // The gardens: walls and no roof.
+    { x: -16.2, z: -8.2, w: 12.4, d: 12.4, h: 2.8, roof: false, mat: "brick", doors: [{ wall: "e", at: 1.6 }, { wall: "n", at: -1.6 }, { wall: "s", at: 2.4 }], windows: [{ wall: "e", at: -3.4, width: 2.2 }, { wall: "s", at: -2.6, width: 2.2 }, { wall: "w", at: 1, width: 2.4 }] },
+    // Cafe, on the corner of the square.
+    { x: -6.6, z: 13.2, w: 8, d: 7, h: 3.2, mat: "plaster", doors: [{ wall: "s", at: -1.6 }, { wall: "e", at: 1 }, { wall: "n", at: 1.6 }], windows: [{ wall: "s", at: 1.8, width: 2.2 }, { wall: "w", at: 0.6, width: 2 }, { wall: "e", at: -2, width: 1.6 }] },
+    // School, on Ember's way to B.
+    { x: -6.4, z: -20, w: 12, d: 6.6, h: 3.2, mat: "plaster", doors: [{ wall: "e", at: -0.6 }, { wall: "w", at: 0.8 }, { wall: "n", at: 2.4 }], windows: [{ wall: "n", at: -2.6, width: 2.6 }] },
+    // Barn, on Ember's way to A.
+    { x: 21, z: -8.4, w: 9.6, d: 7.6, h: 3.4, mat: "wood", doors: [{ wall: "e", at: -1, width: 2.8 }, { wall: "w", at: 1.4 }, { wall: "n", at: -2 }], windows: [{ wall: "n", at: 2.2, width: 2 }, { wall: "s", width: 2.2 }] },
+    // Priest's house, on Stone's way to everything.
+    { x: -21.4, z: 20, w: 9.6, d: 7.6, h: 3.2, mat: "plaster", doors: [{ wall: "w", at: 1 }, { wall: "e", at: -1.4 }, { wall: "s", at: 1.8 }], windows: [{ wall: "s", at: -2, width: 2 }, { wall: "e", at: 2, width: 1.8 }] },
+  ],
+  slabs: [
+    { x: 3.9, z: 21.4, w: 3.5, d: 9.7, y: UP },
+    { x: -18, z: 5.2, w: 8.1, d: 9.3, y: UP, holes: [{ x: -21, z: 6.8, w: 2, d: 2.5 }] },
+    { x: 18, z: 4.7, w: 8.1, d: 9.9, y: UP, holes: [{ x: 21, z: 6.4, w: 2, d: 2.5 }] },
+    { x: 3.4, z: -8.8, w: 10.7, d: 7.7, y: UP, holes: [{ x: 7.7, z: -9.6, w: 2, d: 2.5 }] },
+    // Floors
+    { x: 8, z: 21.4, w: 11.7, d: 9.7, y: 0.04, h: 0.04, mat: "asphalt" },
+    { x: -18, z: 5.2, w: 8.1, d: 9.3, y: 0.04, h: 0.04, mat: "wood" },
+    { x: 18, z: 4.7, w: 8.1, d: 9.9, y: 0.04, h: 0.04, mat: "wood" },
+    { x: 3.4, z: -8.8, w: 10.7, d: 7.7, y: 0.04, h: 0.04, mat: "asphalt" },
+    { x: -6.6, z: 13.2, w: 7.7, d: 6.7, y: 0.04, h: 0.04, mat: "wood" },
+    { x: -6.4, z: -20, w: 11.7, d: 6.3, y: 0.04, h: 0.04, mat: "wood" },
+    { x: 21, z: -8.4, w: 9.3, d: 7.3, y: 0.04, h: 0.04, mat: "dirt" },
+    { x: -21.4, z: 20, w: 9.3, d: 7.3, y: 0.04, h: 0.04, mat: "wood" },
+    { x: -16.2, z: -8.2, w: 12, d: 12, y: 0.04, h: 0.04, mat: "grass" },
+    { x: 23, z: 21.6, w: 12.6, d: 11.4, y: 0.04, h: 0.04, mat: "grass" },
+    // Houses nobody goes into. They turn the old open yard into streets.
+    { x: 32, z: 3, w: 7.6, d: 13, y: 7.4, h: 7.4, mat: "plaster" },
+    { x: 32.6, z: 24, w: 6.4, d: 13.6, y: 7, h: 7, mat: "brick" },
+    { x: 11, z: -20.6, w: 8, d: 8.4, y: 7.6, h: 7.6, mat: "plaster" },
+    { x: -20, z: -21, w: 8.6, d: 7.6, y: 7, h: 7, mat: "plaster" },
+    { x: -32, z: -4.6, w: 7.6, d: 14, y: 7.4, h: 7.4, mat: "plaster" },
+    { x: -31.6, z: -20.6, w: 8.4, d: 8.4, y: 6.8, h: 6.8, mat: "brick" },
+    { x: -9, z: 27.4, w: 11, d: 6.8, y: 7.4, h: 7.4, mat: "plaster" },
+  ],
+  climbs: [
+    { x: 7.2, z: 17.6, dir: "-x", height: 2.8, width: 1.7 },
+    { x: -21, z: 6.3, dir: "+z", height: 2.8, width: 1.8 },
+    { x: 21, z: 5.9, dir: "+z", height: 2.8, width: 1.8 },
+    { x: 7.7, z: -10.1, dir: "+z", height: 2.8, width: 1.8 },
+  ],
+  partitions: [
+    // Gallery rail, open where the stairs come up.
+    { x: 5.6, z: 22.6, w: 0.14, d: 7.2, y: UP, h: 0.95, mat: "wood" },
+    // Boarding under the indoor stairs: nobody fits there, and bots would try.
+    { x: -20, z: 7.4, w: 0.1, d: 1.1, h: 1.9, mat: "wood" },
+    { x: -21, z: 7.95, w: 2, d: 0.1, h: 2.7, mat: "wood" },
+    { x: 20, z: 7, w: 0.1, d: 1.1, h: 1.9, mat: "wood" },
+    { x: 21, z: 7.55, w: 2, d: 0.1, h: 2.7, mat: "wood" },
+    { x: 6.7, z: -9, w: 0.1, d: 1.1, h: 1.9, mat: "wood" },
+    { x: 7.7, z: -8.45, w: 2, d: 0.1, h: 2.7, mat: "wood" },
+    { x: 5.8, z: 17.6, w: 0.6, d: 1.6, h: 1.6, mat: "wood" },
+
+    // Fountain.
+    { x: 2, z: 4, w: 3.4, d: 3.4, h: 0.7, mat: "lime" },
+    { x: 2, z: 4, w: 0.9, d: 0.9, y: 0.7, h: 1.7, mat: "lime" },
+
+    // Churchyard wall.
+    { x: 19.6, z: 15.8, w: 5, d: 0.4, h: 1.15, mat: "lime" },
+    { x: 26.9, z: 15.8, w: 5, d: 0.4, h: 1.15, mat: "lime" },
+    { x: 16.7, z: 25.6, w: 0.4, d: 3.4, h: 1.15, mat: "lime" },
+    // Headstones.
+    { x: 20, z: 19, w: 0.9, d: 0.25, h: 1.1, mat: "lime" },
+    { x: 22.4, z: 19, w: 0.9, d: 0.25, h: 1.2, mat: "lime" },
+    { x: 26, z: 19, w: 0.9, d: 0.25, h: 1, mat: "lime" },
+    { x: 20.6, z: 22.6, w: 0.9, d: 0.25, h: 1.2, mat: "lime" },
+    { x: 24.4, z: 22.6, w: 0.9, d: 0.25, h: 1.1, mat: "lime" },
+    { x: 27, z: 22.8, w: 0.9, d: 0.25, h: 1.2, mat: "lime" },
+
+    // A wall across each long street, with a way past it.
+    { x: 12.4, z: 12.9, w: 0.5, d: 3, h: 2.6, mat: "brick" },
+    { x: -11.6, z: 5.6, w: 2.8, d: 0.5, h: 2.6, mat: "brick" },
+    { x: 11.3, z: -3, w: 2.6, d: 0.5, h: 2.6, mat: "brick" },
+    { x: -6.6, z: -14.4, w: 0.5, d: 3.2, h: 2.6, mat: "brick" },
   ],
   cover: [
-    { x: -12.8, z: -12, kind: "crate" },
-    { x: -8, z: -10, kind: "crate" },
-    { x: 6, z: -6, kind: "crate" },
-    { x: -8, z: 8, kind: "crate" },
-    { x: 10, z: 12, kind: "crate" },
-    { x: 18, z: -6, kind: "crate" },
-    { x: 20.4, z: 22.6, kind: "crate" },
+    // A
+    { x: 12.3, z: 17.1, kind: "low" },
+    { x: 9.6, z: 24.6, kind: "low" },
+    { x: 12.4, z: 22.6, kind: "jumpCrate" },
+    { x: 6.8, z: 21, kind: "crate" },
+    // B
+    { x: -20.4, z: -11.6, kind: "jumpCrate" },
+    { x: -12.4, z: -11.4, kind: "fullCrate" },
+    { x: -19.6, z: -4.6, kind: "low" },
+    { x: -12.6, z: -4.4, kind: "crate" },
+    // Square: market day
+    { x: -3, z: 6.8, kind: "jumpCrate" },
+    { x: 6.8, z: 7.8, kind: "fullCrate" },
+    { x: 8.4, z: 1.2, kind: "low", turn: true },
+    { x: -3.6, z: 0.4, kind: "truck" },
+    { x: 11.2, z: 6.6, kind: "jumpCrate" },
+    { x: 1.4, z: 13.6, kind: "fullCrate" },
+    { x: 3, z: 14.4, kind: "crate" },
+    // West street
+    { x: -11.8, z: 9.6, kind: "jumpCrate" },
+    { x: -15, z: 14.6, kind: "fullCrate" },
+    { x: -25.4, z: 4, kind: "fullCrate" },
+    { x: -25.6, z: -5.4, kind: "low" },
+    { x: -25, z: -16.6, kind: "jumpCrate" },
+    { x: -28.6, z: 12, kind: "logs", turn: true },
+    // East street
+    { x: 25.4, z: 3, kind: "fullCrate" },
+    { x: 25, z: 10.6, kind: "low" },
+    { x: 14, z: -1.8, kind: "crate" },
+    { x: 13.4, z: -10.6, kind: "jumpCrate" },
+    { x: 28.6, z: -10.6, kind: "fullCrate" },
+    { x: 20, z: -17, kind: "logs" },
+    // South
+    { x: 3.4, z: -15.6, kind: "jumpCrate" },
+    { x: -12.8, z: -17.6, kind: "crate" },
+    { x: 2.4, z: -22.2, kind: "fullCrate" },
+    // North
+    { x: 0, z: 22.4, kind: "low", turn: true },
+    { x: 14.8, z: 28.6, kind: "fullCrate" },
+    { x: -14.4, z: 24, kind: "crate" },
   ],
-  climbs: [{ x: -21.2, z: -1.5, dir: "+x", height: 2.8, width: 2.4 }],
   areas: [
-    { x: 8, z: 21.4, w: 12, d: 11, name: "Chapel" },
-    { x: -16, z: -8, w: 12, d: 14, name: "Gardens" },
-    { x: -18, z: 5.2, w: 9, d: 10, name: "West house" },
-    { x: 18, z: 4.7, w: 9, d: 11, name: "East house" },
-    { x: 2, z: 4, w: 8, d: 8, name: "Square" },
+    { x: 8, z: 21.4, w: 12, d: 10, name: "Chapel" },
+    { x: 23, z: 21.6, w: 13, d: 12, name: "Churchyard" },
+    { x: -16.2, z: -8.2, w: 12.4, d: 12.4, name: "Gardens" },
+    { x: -18, z: 5.2, w: 8.4, d: 9.6, name: "West house" },
+    { x: 18, z: 4.7, w: 8.4, d: 10.2, name: "East house" },
+    { x: 3.4, z: -8.8, w: 11, d: 8, name: "Town hall" },
+    { x: -6.6, z: 13.2, w: 8, d: 7, name: "Cafe" },
+    { x: -6.4, z: -20, w: 12, d: 6.6, name: "School" },
+    { x: 21, z: -8.4, w: 9.6, d: 7.6, name: "Barn" },
+    { x: -21.4, z: 20, w: 9.6, d: 7.6, name: "Priest's house" },
+    { x: 2, z: 4, w: 23, d: 11, name: "Square" },
+    { x: -25.4, z: 2, w: 6, d: 34, name: "West street" },
+    { x: 25.4, z: 2, w: 6, d: 30, name: "East street" },
+    { x: 0, z: -15, w: 40, d: 4.4, name: "School lane" },
+    { x: 30, z: -19, w: 13, d: 13, name: "South-east lane" },
+    { x: -31, z: 24, w: 11, d: 14, name: "North-west corner" },
   ],
   sites: [
-    { id: "loft", call: "A", name: "Chapel", x: 8, z: 22, w: 6, d: 6 },
+    { id: "loft", call: "A", name: "Chapel", x: 9, z: 21.5, w: 6, d: 6 },
     { id: "well", call: "B", name: "Gardens", x: -16, z: -8, w: 6.4, d: 6.4 },
   ],
-  plantSpawns: [
-    [8, 29],
-    [7.2, 28.2],
-    [8.8, 28.2],
-    [8, 27.6],
-    [9, 29],
-  ],
-  watchSpawns: [
-    [-6, -20],
-    [-4, -20],
-    [-2, -20],
-    [-6, -18],
-    [0, -18],
-  ],
+  plantSpawns: [[26, -20], [26, -22], [28, -21], [28, -19], [24.4, -22]],
+  watchSpawns: [[-32, 26], [-32, 28], [-34, 27], [-34, 25], [-30.4, 28]],
   routes: [
-    [[-4, -14], [-8, -8], [-11, -8], [-16, -8]],
-    [[-4, -14], [2, -6], [2, 4], [2, 12], [8, 18], [8, 22]],
-    [[8, 28.4], [8, 22], [8, 18]],
-    [[8, 28.4], [2, 16], [-12, 8], [-12, -8], [-16, -8]],
-    [[8, 28.4], [20, 28], [20, 16], [18, 4], [18, -4], [2, -8], [-4, -10]],
+    [[26, -20], [26.4, -14], [25.4, -2], [25, 7], [24, 14], [17, 18.6], [12, 19], [9, 21.5]],
+    [[26, -20], [22, -8.4], [14.6, -7], [12.6, -1], [9, 4], [8, 11], [9.2, 15], [9.2, 18.6], [9, 21.5]],
+    [[26, -20], [22, -14.6], [8, -14.4], [5.4, -11], [2.4, -6], [-4, -3], [-8, -6], [-12, -6.6], [-16, -8]],
+    [[26, -20], [22, -20], [16, -14.4], [4, -18], [-1, -20.6], [-9, -19.4], [-13.8, -19.2], [-13.8, -13.6], [-16, -8]],
+    [[26, -20], [25, -4], [21, 1.7], [18, 3], [15, 6.3], [8, 10], [9.2, 14], [9.2, 18], [9, 21.5]],
+    [[-32, 26], [-26.6, 21], [-20, 19], [-15, 18.6], [-5, 21], [0, 25], [5, 28.4], [10.6, 28], [10.6, 25], [9, 21.5]],
+    [[-32, 26], [-27, 14], [-16, 12.6], [-9, 9], [-1, 9.6], [9.2, 14], [9.2, 18], [9, 21.5]],
+    [[-32, 26], [-27, 12], [-25.4, 0], [-17.8, -0.8], [-17.8, -3], [-16, -8]],
+    [[-32, 26], [-26, 15], [-16.4, 11], [-16.4, 8], [-16.4, 2], [-16.4, 0], [-17.8, -3], [-16, -8]],
+    [[-32, 26], [-20, 14.6], [-12, 12], [-8, 6], [-8, -5], [-12, -6.6], [-16, -8]],
   ],
-  lamps: [
-    [2, -10],
-    [2, 4],
-    [-12, 2],
-    [18, 4],
-    [8, 18],
-    [10, 28],
-  ],
+  lamps: [[-1.4, -2.6], [7.4, 11.6], [-12.4, 2], [13, 8.6], [26.4, 13.6], [25.6, -3.6], [-26.6, 9], [-26, -11.6], [1, 18], [14, -14.6], [-3, -15.6], [34.6, -15.4], [-27.6, 24]],
+  lights: [[9, 21.5, 4.6], [-18, 5, 5.1], [18, 5, 5.1], [3, -8, 5.1], [-17, 5, 2.4], [17, 5, 2.4], [2, -8, 2.4], [-6.6, 13, 2.6], [-6.4, -20, 2.6], [21, -8.4, 2.8], [-21.4, 20, 2.6]],
+  trees: [[18.4, 24], [25.4, 25.6], [28, 17.6]],
 };
 
+export function buildParish(scene: THREE.Scene): World {
+  return compileLayout(scene, PARISH_SPEC);
+}

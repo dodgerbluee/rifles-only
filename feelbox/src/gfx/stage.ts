@@ -162,7 +162,7 @@ export const groundHint: { current: Kind } = { current: "dirt" };
 
 function bakeShelter(scene: THREE.Scene, meshes: THREE.Mesh[], world: World) {
   const { minX, maxX, minZ, maxZ } = world.bounds;
-  const pad = 10;
+  const pad = Math.max(10, world.margin ?? 0);
   const w = maxX - minX + pad * 2;
   const d = maxZ - minZ + pad * 2;
   const rt = new THREE.WebGLRenderTarget(1024, 1024, { type: THREE.HalfFloatType, format: THREE.RGBAFormat });
